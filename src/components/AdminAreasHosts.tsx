@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { ArrowLeft, Network, Layers, PlusCircle, Server, Cpu, Trash2 } from "lucide-react";
+import { ArrowLeft, Network, Layers, PlusCircle, Server, Cpu, Trash2, SlidersHorizontal } from "lucide-react";
 
 import { Pencil } from "lucide-react";
 import { apiEntidades } from "@/api/Sedes";
 import { apiSensor } from "@/api/sensor";
 import Swal from "sweetalert2";
-import type { Sede, Area } from "@/types/entidad";
+import type { Sede, Area, Modulo, ActuatorConfig, ActuatorControlType } from "@/types/entidad";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -27,9 +27,24 @@ export const AdminAreasHosts = () => {
   const [editingAreaName, setEditingAreaName] = useState("");
   const { canEditSites, canAccessEntity, allowedSedeIds, isSuperAdmin, isEntidadAdmin } = usePermissions();
 
-  const [selectedTipoSensor, setSelectedTipoSensor] = useState<"MT" | "MA" | "ME">("MT");
+  const [selectedTipoSensor, setSelectedTipoSensor] = useState<"MT" | "MA" | "ME" | "ACT">("MT");
 
-  const tipoSensorMap = { MT: "Temperatura", MA: "Ambiente", ME: "Energía" };
+  const tipoSensorMap = { MT: "Temperatura", MA: "Ambiente", ME: "Energía", ACT: "Actuador - Interruptor" };
+  const actuatorTypeLabels: Record<ActuatorControlType, string> = {
+    pulsador: "Actuador - Pulsador",
+    interruptor: "Actuador - Interruptor",
+    slider: "Actuador - Slider",
+  };
+  const emptyActuator = (idModulo = ""): ActuatorConfig => ({
+    control_type: "interruptor",
+    mqtt_topic: idModulo ? `actuator/${idModulo}` : "",
+    state_topic: idModulo ? `sensor/actuator/${idModulo}` : "",
+    min: 0,
+    max: 100,
+    step: 1,
+    unit: "%",
+    retain: true,
+  });
 
   const generateUniqueIdModulo = async (tipo: string, entidad: string): Promise<string> => {
     const siglas = entidad.split(/\s+/).map(w => w[0]).join("").slice(0, 5).toUpperCase();
@@ -52,7 +67,8 @@ export const AdminAreasHosts = () => {
   // Estado para saber a qué área le estamos agregando un módulo
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
   // Estado para edición de módulo
-  const [editingModulo, setEditingModulo] = useState<null | { id_modulo: string; modulo: string; ubicacion: string; host: string; type_modulo: string }>(null);
+  const [editingModulo, setEditingModulo] = useState<null | Modulo>(null);
+  const [editingIsActuator, setEditingIsActuator] = useState(false);
 
   // Estados para formularios
   const [hostData, setHostData] = useState({ host: "" });
@@ -64,6 +80,7 @@ export const AdminAreasHosts = () => {
     modulo: "",
     id_modulo: "",
   });
+  const [actuatorData, setActuatorData] = useState<ActuatorConfig>(() => emptyActuator());
 
   // Cargar datos de la sede actual
   const fetchSedeData = async () => {
@@ -131,10 +148,25 @@ export const AdminAreasHosts = () => {
     e.preventDefault();
     if (!id_entidad || !id_sede || !selectedAreaId) return;
     try {
-      console.log("Datos a registrar para el módulo:", moduloData);
-      await apiEntidades.addModulo(id_entidad, id_sede, selectedAreaId, moduloData);
+      const isActuator = selectedTipoSensor === "ACT";
+      const payload = {
+        ...moduloData,
+        categoria: (isActuator ? "actuador" : "sensor") as "sensor" | "actuador",
+        ...(isActuator
+          ? {
+              actuator: {
+                ...actuatorData,
+                mqtt_topic: actuatorData.mqtt_topic.trim() || `actuator/${moduloData.id_modulo}`,
+                state_topic: actuatorData.state_topic?.trim() || `sensor/actuator/${moduloData.id_modulo}`,
+                retain: actuatorData.control_type === "pulsador" ? false : Boolean(actuatorData.retain),
+              },
+            }
+          : {}),
+      };
+      await apiEntidades.addModulo(id_entidad, id_sede, selectedAreaId, payload);
       setIsModuloModalOpen(false);
       setModuloData({ ubicacion: "", host: "", type_modulo: "", modulo: "", id_modulo: "" });
+      setActuatorData(emptyActuator());
       fetchSedeData();
     } catch (error) {
       console.error("Error al registrar módulo:", error);
@@ -163,9 +195,14 @@ export const AdminAreasHosts = () => {
     }
   };
 
-  const handleOpenEditModulo = (areaId: string, mod: { id_modulo: string; modulo: string; ubicacion: string; host: string; type_modulo: string }) => {
+  const handleOpenEditModulo = (areaId: string, mod: Modulo) => {
+    const isActuator =
+      mod.categoria === "actuador" ||
+      Boolean(mod.actuator?.control_type) ||
+      mod.id_modulo.toUpperCase().startsWith("ACT");
     setSelectedAreaId(areaId);
     setEditingModulo(mod);
+    setEditingIsActuator(isActuator);
     setModuloData({
       ubicacion: mod.ubicacion,
       host: mod.host || "0.0.0.0",
@@ -173,6 +210,17 @@ export const AdminAreasHosts = () => {
       modulo: mod.modulo,
       id_modulo: mod.id_modulo,
     });
+    setActuatorData(
+      isActuator
+        ? {
+            ...emptyActuator(mod.id_modulo),
+            ...(mod.actuator ?? {}),
+            mqtt_topic: mod.actuator?.mqtt_topic || `actuator/${mod.id_modulo}`,
+            state_topic: mod.actuator?.state_topic || `sensor/actuator/${mod.id_modulo}`,
+            retain: mod.actuator?.control_type === "pulsador" ? false : (mod.actuator?.retain ?? true),
+          }
+        : emptyActuator(mod.id_modulo)
+    );
     setIsModuloModalOpen(true);
   };
 
@@ -185,11 +233,24 @@ export const AdminAreasHosts = () => {
         ubicacion: moduloData.ubicacion,
         host: moduloData.host,
         tipo: moduloData.type_modulo,
+        ...(editingIsActuator
+          ? {
+              categoria: "actuador",
+              actuator: {
+                ...actuatorData,
+                mqtt_topic: actuatorData.mqtt_topic.trim() || `actuator/${editingModulo.id_modulo}`,
+                state_topic: actuatorData.state_topic?.trim() || `sensor/actuator/${editingModulo.id_modulo}`,
+                retain: actuatorData.control_type === "pulsador" ? false : Boolean(actuatorData.retain),
+              },
+            }
+          : {}),
       });
       console.log("Respuesta al editar módulo:", response);
       setIsModuloModalOpen(false);
       setEditingModulo(null);
+      setEditingIsActuator(false);
       setModuloData({ ubicacion: "", host: "", type_modulo: "", modulo: "", id_modulo: "" });
+      setActuatorData(emptyActuator());
       fetchSedeData();
     } catch (error) {
       console.error("Error al editar módulo:", error);
@@ -375,13 +436,27 @@ export const AdminAreasHosts = () => {
                   <CardContent className="p-4">
                     {area.modulos && area.modulos.length > 0 ? (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {area.modulos.map((mod, idx) => (
+                        {area.modulos.map((mod, idx) => {
+                          const isActuator =
+                            mod.categoria === "actuador" ||
+                            Boolean(mod.actuator?.control_type) ||
+                            mod.id_modulo?.toUpperCase().startsWith("ACT");
+                          return (
                           <div key={idx} className="p-3 border rounded-md flex items-start gap-3 bg-card relative group">
-                            <Cpu className="text-[#00554f] mt-1" size={18} />
-                            <div className="flex-1">
+                            {isActuator ? (
+                              <SlidersHorizontal className="text-indigo-600 mt-1 shrink-0" size={18} />
+                            ) : (
+                              <Cpu className="text-[#00554f] mt-1 shrink-0" size={18} />
+                            )}
+                            <div className="flex-1 min-w-0">
                               <p className="font-medium text-sm text-[#1e293b]">{mod.modulo} <span className="text-xs text-[#64748b]">({mod.id_modulo})</span></p>
                               <p className="text-xs text-[#64748b] mt-1">Tipo: {mod.type_modulo}</p>
                               <p className="text-xs text-[#64748b]">Ubicación: {mod.ubicacion}</p>
+                              {isActuator && (
+                                <p className="text-[11px] font-mono text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded mt-1 truncate" title={`Topic comando: ${mod.actuator?.mqtt_topic || `actuator/${mod.id_modulo}`}`}>
+                                  MQTT: {mod.actuator?.mqtt_topic || `actuator/${mod.id_modulo}`}
+                                </p>
+                              )}
                               <p className="text-xs font-mono mt-1 px-1 bg-muted inline-block rounded">{mod.host}</p>
                             </div>
                             <button
@@ -402,7 +477,8 @@ export const AdminAreasHosts = () => {
                               <Pencil size={14} />
                             </button>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     ) : (
                       <p className="text-sm text-[#64748b] text-center py-2">No hay módulos registrados en esta área.</p>
@@ -420,38 +496,48 @@ export const AdminAreasHosts = () => {
         </div>
       </div>
 
-      {/* MODAL GLOBAL PARA AÑADIR/EDITAR MÓDULO (Sensor) */}
+      {/* MODAL GLOBAL PARA AÑADIR/EDITAR MÓDULO (Sensor / Actuador) */}
       <Dialog open={isModuloModalOpen} onOpenChange={(open) => {
         setIsModuloModalOpen(open);
         if (!open) {
           setEditingModulo(null);
+          setEditingIsActuator(false);
           setModuloData({ ubicacion: "", host: "", type_modulo: "", modulo: "", id_modulo: "" });
+          setActuatorData(emptyActuator());
         }
       }}>
-        <DialogContent className="sm:max-w-[500px]">
-          <DialogHeader><DialogTitle className="text-[#1e293b]">{editingModulo ? "Editar Sensor/Módulo" : "Registrar Sensor/Módulo"}</DialogTitle></DialogHeader>
+        <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto">
+          <DialogHeader><DialogTitle className="text-[#1e293b]">{editingModulo ? "Editar Módulo" : "Registrar Sensor / Actuador"}</DialogTitle></DialogHeader>
           <form onSubmit={editingModulo ? handleEditModulo : handleAddModulo} className="space-y-4 py-4">
             {!editingModulo && (
               <div className="space-y-2">
-                <Label htmlFor="tipo_sensor" className="text-[#64748b]">Tipo de Sensor</Label>
+                <Label htmlFor="tipo_sensor" className="text-[#64748b]">Categoría / Tipo de Módulo</Label>
                 <select
                   id="tipo_sensor"
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                   value={selectedTipoSensor}
                   onChange={async (e) => {
-                    const tipo = e.target.value as "MT" | "MA" | "ME";
+                    const tipo = e.target.value as "MT" | "MA" | "ME" | "ACT";
                     setSelectedTipoSensor(tipo);
                     const newId = await generateUniqueIdModulo(tipo, entidadName);
+                    if (tipo === "ACT") {
+                      setActuatorData((prev) => ({
+                        ...prev,
+                        mqtt_topic: `actuator/${newId}`,
+                        state_topic: `sensor/actuator/${newId}`,
+                      }));
+                    }
                     setModuloData(prev => ({
                       ...prev,
-                      type_modulo: tipoSensorMap[tipo],
+                      type_modulo: tipo === "ACT" ? actuatorTypeLabels[actuatorData.control_type] : tipoSensorMap[tipo],
                       id_modulo: newId,
                     }));
                   }}
                 >
-                  <option value="MT">MT - Temperatura</option>
-                  <option value="MA">MA - Ambiente</option>
-                  <option value="ME">ME - Energía</option>
+                  <option value="MT">MT - Sensor de Temperatura</option>
+                  <option value="MA">MA - Sensor de Ambiente</option>
+                  <option value="ME">ME - Sensor de Energía</option>
+                  <option value="ACT">ACT - Actuador MQTT (Pulsador / Interruptor / Slider)</option>
                 </select>
               </div>
             )}
@@ -467,7 +553,7 @@ export const AdminAreasHosts = () => {
             </div>
             <div className="space-y-2">
               <Label htmlFor="modulo" className="text-[#64748b]">Nombre del Módulo</Label>
-              <Input id="modulo" placeholder="Ej.Sensor humedad sala" value={moduloData.modulo} onChange={(e) => setModuloData({...moduloData, modulo: e.target.value})} required />
+              <Input id="modulo" placeholder={selectedTipoSensor === "ACT" || editingIsActuator ? "Ej. Bomba de riego / Luz sala" : "Ej. Sensor humedad sala"} value={moduloData.modulo} onChange={(e) => setModuloData({...moduloData, modulo: e.target.value})} required />
             </div>
             <div className="space-y-2">
               <Label htmlFor="ubicacion" className="text-[#64748b]">Ubicación Específica</Label>
@@ -477,9 +563,144 @@ export const AdminAreasHosts = () => {
               <Label htmlFor="mod_host" className="text-[#64748b]">Host Asignado</Label>
               <Input id="mod_host" placeholder="Ej. 192.168.1.100" value={moduloData.host || "0.0.0.0"} onChange={(e) => setModuloData({...moduloData, host: e.target.value})} />
             </div>
+
+            {((!editingModulo && selectedTipoSensor === "ACT") || (editingModulo && editingIsActuator)) && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-4 space-y-3">
+                <p className="text-xs font-semibold uppercase tracking-[0.15em] text-indigo-800">
+                  Enlace MQTT del Actuador
+                </p>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="control_type" className="text-[#475569]">Tipo de Control</Label>
+                  <select
+                    id="control_type"
+                    className="flex h-9 w-full rounded-md border border-input bg-white px-3 py-1.5 text-sm"
+                    value={actuatorData.control_type}
+                    onChange={(e) => {
+                      const nextType = e.target.value as ActuatorControlType;
+                      setActuatorData((prev) => ({
+                        ...prev,
+                        control_type: nextType,
+                        retain:
+                          nextType === "pulsador"
+                            ? false
+                            : prev.control_type === "pulsador"
+                              ? true
+                              : (prev.retain ?? true),
+                      }));
+                      setModuloData((prev) => ({
+                        ...prev,
+                        type_modulo: actuatorTypeLabels[nextType],
+                      }));
+                    }}
+                  >
+                    <option value="pulsador">Pulsador (disparo momentáneo)</option>
+                    <option value="interruptor">Interruptor (Encendido / Apagado)</option>
+                    <option value="slider">Slider (Control numérico por rango)</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="mqtt_topic" className="text-[#475569]">Topic Comando (Suscripción ESP32)</Label>
+                    <Input
+                      id="mqtt_topic"
+                      value={actuatorData.mqtt_topic}
+                      onChange={(e) => setActuatorData((prev) => ({ ...prev, mqtt_topic: e.target.value }))}
+                      placeholder={`actuator/${moduloData.id_modulo}`}
+                      className="bg-white font-mono text-xs"
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="state_topic" className="text-[#475569]">Topic Estado (Publica ESP32)</Label>
+                    <Input
+                      id="state_topic"
+                      value={actuatorData.state_topic ?? ""}
+                      onChange={(e) => setActuatorData((prev) => ({ ...prev, state_topic: e.target.value }))}
+                      placeholder={`sensor/actuator/${moduloData.id_modulo}`}
+                      className="bg-white font-mono text-xs"
+                    />
+                  </div>
+                </div>
+
+                {actuatorData.control_type === "slider" && (
+                  <div className="grid grid-cols-4 gap-2">
+                    <div className="space-y-1">
+                      <Label htmlFor="act_min" className="text-xs text-[#475569]">Mín</Label>
+                      <Input
+                        id="act_min"
+                        type="number"
+                        value={actuatorData.min ?? 0}
+                        onChange={(e) => setActuatorData((prev) => ({ ...prev, min: Number(e.target.value) }))}
+                        className="bg-white text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="act_max" className="text-xs text-[#475569]">Máx</Label>
+                      <Input
+                        id="act_max"
+                        type="number"
+                        value={actuatorData.max ?? 100}
+                        onChange={(e) => setActuatorData((prev) => ({ ...prev, max: Number(e.target.value) }))}
+                        className="bg-white text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="act_step" className="text-xs text-[#475569]">Paso</Label>
+                      <Input
+                        id="act_step"
+                        type="number"
+                        min="0.1"
+                        step="0.1"
+                        value={actuatorData.step ?? 1}
+                        onChange={(e) => setActuatorData((prev) => ({ ...prev, step: Number(e.target.value) || 1 }))}
+                        className="bg-white text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label htmlFor="act_unit" className="text-xs text-[#475569]">Unidad</Label>
+                      <Input
+                        id="act_unit"
+                        value={actuatorData.unit ?? ""}
+                        onChange={(e) => setActuatorData((prev) => ({ ...prev, unit: e.target.value }))}
+                        placeholder="%"
+                        className="bg-white text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {actuatorData.control_type !== "pulsador" && (
+                  <label className="flex items-center gap-2 text-xs text-[#475569] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(actuatorData.retain)}
+                      onChange={(e) => setActuatorData((prev) => ({ ...prev, retain: e.target.checked }))}
+                      className="h-4 w-4 accent-indigo-600"
+                    />
+                    Retener último mensaje en el broker MQTT (retain)
+                  </label>
+                )}
+
+                <div className="rounded bg-slate-900 text-slate-100 p-2.5 text-[11px] font-mono overflow-x-auto">
+                  <p className="text-slate-400 mb-1">Payload JSON que recibirá el ESP32:</p>
+                  {actuatorData.control_type === "pulsador" && (
+                    <code>{`{"type":"pulsador","action":"press","state":1,"ts":"..."}`}</code>
+                  )}
+                  {actuatorData.control_type === "interruptor" && (
+                    <code>{`{"type":"interruptor","state":true,"ts":"..."}`}</code>
+                  )}
+                  {actuatorData.control_type === "slider" && (
+                    <code>{`{"type":"slider","value":${actuatorData.min ?? 0},"min":${actuatorData.min ?? 0},"max":${actuatorData.max ?? 100},"unit":"${actuatorData.unit ?? ""}","ts":"..."}`}</code>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="flex justify-end pt-2">
               <Button type="submit" className="bg-[#00554f] hover:bg-[#004a45] text-white">
-                {editingModulo ? "Guardar Cambios" : "Guardar Sensor"}
+                {editingModulo ? "Guardar Cambios" : selectedTipoSensor === "ACT" ? "Guardar Actuador" : "Guardar Sensor"}
               </Button>
             </div>
           </form>

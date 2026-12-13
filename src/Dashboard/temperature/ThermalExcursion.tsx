@@ -14,26 +14,26 @@ const formatTime = (totalSeconds: number) => {
 export const ThermalExcursion = ({ seconds, isActive, thresholdTemp = 5 }: ThermalExcursionProps) => {
   return (
     <div
-      className={`rounded-[12px] border p-4 flex flex-col gap-2 transition-colors ${
+      className={`h-full rounded-[12px] border p-4 flex flex-col justify-center gap-2 transition-colors ${
         isActive
-          ? "border-red-300 bg-red-50"
-          : "border-black/10 bg-white"
+          ? "border-[var(--state-danger-border)] bg-[var(--state-danger-soft)]"
+          : "border-[var(--widget-border)] bg-[var(--widget-surface)]"
       }`}
     >
-      <p className="text-xs uppercase tracking-[0.3em] text-[#64748b]">Excursión Térmica</p>
-      <p className="text-[11px] text-[#64748b]">
+      <p className="text-xs uppercase tracking-[0.3em] text-[var(--widget-muted)]">Excursión Térmica</p>
+      <p className="text-[11px] text-[var(--widget-muted)]">
         Tiempo continuo fuera de rango &gt; {thresholdTemp}°C
       </p>
       <p
         className={`font-mono text-2xl font-bold tracking-wider ${
-          isActive ? "text-red-600" : "text-[#1e293b]"
+          isActive ? "text-[var(--state-danger)]" : "text-[var(--widget-text)]"
         }`}
       >
         {formatTime(seconds)}
       </p>
       {isActive && (
-        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600">
-          <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--state-danger)]">
+          <span className="w-2 h-2 rounded-full bg-[var(--state-danger)] animate-pulse" />
           FUERA DE RANGO
         </span>
       )}

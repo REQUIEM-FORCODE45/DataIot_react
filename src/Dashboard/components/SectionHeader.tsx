@@ -11,10 +11,10 @@ export const SectionHeader = ({ title, subtitle, icon, rightContent }: SectionHe
   return (
     <div className="flex items-center justify-between gap-4">
       <div className="flex items-center gap-3">
-        {icon && <span className="text-[#00554f]">{icon}</span>}
+        {icon && <span className="text-[var(--widget-accent)]">{icon}</span>}
         <div>
-          <p className="text-xs uppercase tracking-[0.3em] text-[#64748b]">{title}</p>
-          {subtitle && <p className="text-sm text-[#1e293b] font-medium">{subtitle}</p>}
+          <p className="text-xs uppercase tracking-[0.3em] text-[var(--widget-muted)]">{title}</p>
+          {subtitle && <p className="text-sm text-[var(--widget-text)] font-medium">{subtitle}</p>}
         </div>
       </div>
       {rightContent}

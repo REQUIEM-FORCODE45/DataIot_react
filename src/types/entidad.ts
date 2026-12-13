@@ -1,10 +1,25 @@
+export type ActuatorControlType = "pulsador" | "interruptor" | "slider";
+
+export interface ActuatorConfig {
+  control_type: ActuatorControlType;
+  mqtt_topic: string;
+  state_topic?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  retain?: boolean;
+}
+
 export interface Modulo {
   _id?: string;
   ubicacion: string;
   host: string;
-  type_modulo: string; // Ej. "Temperatura", "Humedad"
+  type_modulo: string; // Ej. "Temperatura", "Humedad", "Actuador - Interruptor"
   modulo: string;      // Nombre del módulo, ej. "Modulo_Temp_01"
   id_modulo: string;   // Identificador de hardware, ej. "MOD-001"
+  categoria?: "sensor" | "actuador";
+  actuator?: ActuatorConfig;
 }
 
 export interface Area {

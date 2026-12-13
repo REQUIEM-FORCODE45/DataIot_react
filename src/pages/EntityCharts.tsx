@@ -498,6 +498,10 @@ export const EntityCharts = () => {
     setChartItems((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  const clearCharts = useCallback(() => {
+    setChartItems([]);
+  }, []);
+
   const downloadSingleCSV = useCallback((item: ChartItem) => {
     const csv = generateCSV(item.records, [item.valueKey]);
     const filename = `${item.sensorId}_${item.valueKey}_${item.initDate.replace(/\s|T/g, "-")}_${item.endDate.replace(/\s|T/g, "-")}.csv`;
@@ -729,10 +733,15 @@ export const EntityCharts = () => {
               <h2 className="text-base font-semibold text-[#1e293b]">Gráficas seleccionadas</h2>
               <div className="flex items-center gap-2">
                 {chartItems.length > 0 && (
-                  <Button size="sm" variant="outline" onClick={downloadAllCSV} className="h-7 text-xs border-[#003d3a] text-[#003d3a] hover:bg-[#003d3a] hover:text-white gap-1">
-                    <Download size={14} />
-                    CSV
-                  </Button>
+                  <>
+                    <Button size="sm" variant="outline" onClick={downloadAllCSV} className="h-7 text-xs border-[#003d3a] text-[#003d3a] hover:bg-[#003d3a] hover:text-white gap-1">
+                      <Download size={14} />
+                      CSV
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={clearCharts} className="h-7 text-xs border-red-600 text-red-600 hover:bg-red-600 hover:text-white gap-1">
+                      Eliminar todo
+                    </Button>
+                  </>
                 )}
                 <span className="text-xs text-[#64748b]">{chartItems.length} gráficas</span>
               </div>

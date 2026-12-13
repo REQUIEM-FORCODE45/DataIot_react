@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiUsuarios } from "@/api/Users";
 import type { ApiKey } from "@/api/Users";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { ApiDocumentation } from "@/components/ApiDocumentation";
 import { KeyRound, Plus, Trash2, Copy, Check, TriangleAlert } from "lucide-react";
 
 type KeyStatus = "activa" | "expirada" | "revocada";
@@ -164,6 +166,18 @@ export const ApiKeys = () => {
         </Button>
       </div>
 
+      <Tabs defaultValue="keys" className="w-full">
+        <TabsList className="w-full justify-start rounded-[10px] bg-slate-100 p-1 h-10">
+          <TabsTrigger value="keys" className="flex-1 rounded-[8px] data-[state=active]:bg-[#00554f] data-[state=active]:text-white">
+            <KeyRound size={16} />
+            Mis API Keys
+          </TabsTrigger>
+          <TabsTrigger value="docs" className="flex-1 rounded-[8px] data-[state=active]:bg-[#00554f] data-[state=active]:text-white">
+            Documentación de integración
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="keys" className="mt-4">
       <Card className="rounded-[12px] border border-black/10 bg-white">
         <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2 text-lg">
@@ -223,6 +237,14 @@ export const ApiKeys = () => {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="docs" className="mt-4">
+          <div className="rounded-[12px] border border-black/10 bg-white p-6">
+            <ApiDocumentation />
+          </div>
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={showCreate} onOpenChange={(open) => { setShowCreate(open); if (!open) { setName(""); setExpiresAt(""); setCreateError(""); } }}>
         <DialogContent className="sm:max-w-md">

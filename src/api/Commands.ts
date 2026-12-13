@@ -87,6 +87,21 @@ export interface TrackingHistoryResponse {
   data: TrackingPoint[];
 }
 
+export interface ActuatorCommandPayload {
+  action?: "press";
+  state?: boolean;
+  value?: number;
+}
+
+export interface ActuatorCommandResponse {
+  success: boolean;
+  id_modulo: string;
+  topic: string;
+  payload: Record<string, unknown>;
+  record?: Record<string, unknown>;
+  msg?: string;
+}
+
 export const apiCommands = {
   getLastModules: () => commandApi.get<CommandModulesResponse>("/modules/last-data"),
   getLastModulesFast: () => commandApi.get<CommandModulesResponse>("/modules/last-data-fast"),
@@ -131,4 +146,7 @@ export const apiCommands = {
 
   getTrackingHistory: (id_sensor: string, opcion: 0 | 1 | 3) =>
     commandApi.get<TrackingHistoryResponse>(`/get/${id_sensor}/historico/${opcion}`),
+
+  sendActuatorCommand: (id_modulo: string, body: ActuatorCommandPayload) =>
+    commandApi.post<ActuatorCommandResponse>(`/actuator/${encodeURIComponent(id_modulo)}`, body),
 };

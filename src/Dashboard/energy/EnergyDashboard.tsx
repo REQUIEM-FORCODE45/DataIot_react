@@ -7,6 +7,8 @@ import { PowerSummary } from "./PowerSummary"
 import { EfficiencyGauge } from "./EfficiencyGauge"
 import { PhaseImbalance } from "./PhaseImbalance"
 import { FrequencySparkline } from "./FrequencySparkline"
+import { VoltageChart } from "./VoltageChart"
+import { toColombiaWall } from "../hooks/useColombiaTimestamp"
 import type { SensorOption } from "../DashboardLayout"
 
 interface EnergyDashboardProps {
@@ -25,8 +27,10 @@ type TabId = (typeof TABS)[number]["id"]
 
 export const EnergyDashboard = ({ sensorId, sensorOptions, onSelectSensor }: EnergyDashboardProps) => {
   const [activeTab, setActiveTab] = useState<TabId>("powers")
-  const { st, pt, qt, fpt, fpa, fpb, fpc, ia, ib, ic, va, vb, vc, frequency, frequencyHistory, isConnected } =
+  const { st, pt, qt, fpt, fpa, fpb, fpc, ia, ib, ic, va, vb, vc, frequency, frequencyHistory, voltageHistory, isConnected, lastUpdate } =
     useEnergySocket(sensorId)
+
+  const lastUpdateLabel = lastUpdate ? toColombiaWall(lastUpdate).replace("T", " ").slice(0, 19) : null
 
   if (!sensorId) {
     return (
@@ -47,6 +51,9 @@ export const EnergyDashboard = ({ sensorId, sensorOptions, onSelectSensor }: Ene
         icon={<Zap size={22} />}
         rightContent={
           <div className="flex items-center gap-3">
+            <span className="text-[11px] font-medium tabular-nums text-[#64748b]">
+              {lastUpdateLabel ? `Último dato: ${lastUpdateLabel}` : "Sin datos"}
+            </span>
             {sensorOptions.length > 1 && (
               <select
                 value={sensorId}
@@ -70,10 +77,10 @@ export const EnergyDashboard = ({ sensorId, sensorOptions, onSelectSensor }: Ene
       />
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <StatCard label="Potencia Aparente (ST)" value={`${st.toFixed(1)} kVA`} />
-        <StatCard label="Potencia Activa (PT)" value={`${pt.toFixed(1)} kW`} />
-        <StatCard label="Potencia Reactiva (QT)" value={`${qt.toFixed(1)} kVAR`} />
-        <StatCard label="Factor de Potencia" value={fpt.toFixed(2)} trend={{ direction: fpt >= 0.92 ? "up" : "down", value: "Total", color: fpt >= 0.92 ? "text-emerald-500" : "text-amber-500" }} />
+        <StatCard label="Potencia Aparente (ST)" value={`${st.toFixed(1)} VA`} />
+        <StatCard label="Potencia Activa (PT)" value={`${pt.toFixed(1)} W`} />
+        <StatCard label="Potencia Reactiva (QT)" value={`${qt.toFixed(1)} VAR`} />
+        <StatCard label="Factor de Potencia" value={fpt.toFixed(2)} trend={{ direction: fpt >= 0.92 ? "up" : "down", value: "Total", color: fpt >= 0.92 ? "text-[var(--state-ok)]" : "text-[var(--state-warn)]" }} />
       </div>
 
       <div className="flex gap-1 border-b border-black/10 pb-1">
@@ -104,7 +111,15 @@ export const EnergyDashboard = ({ sensorId, sensorOptions, onSelectSensor }: Ene
       )}
 
       {activeTab === "quality" && (
-        <FrequencySparkline history={frequencyHistory} currentFrequency={frequency} />
+        <div className="space-y-4">
+          <VoltageChart history={voltageHistory} currentVa={va} currentVb={vb} currentVc={vc} />
+          <details className="rounded-[12px] border border-black/10 bg-white">
+            <summary className="cursor-pointer px-4 py-2 text-xs uppercase tracking-[0.3em] text-[#64748b]">Frecuencia (oculta por defecto)</summary>
+            <div className="p-4 pt-0">
+              <FrequencySparkline history={frequencyHistory} currentFrequency={frequency} />
+            </div>
+          </details>
+        </div>
       )}
     </div>
   )

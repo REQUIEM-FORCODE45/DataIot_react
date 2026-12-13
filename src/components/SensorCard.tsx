@@ -78,7 +78,8 @@ const ChartSkeleton = () => (
 
 export const SensorCard: FC<SensorCardProps> = memo(({ module, history, areaId }) => {
   const navigate = useNavigate();
-  const title = module.modulo ?? module.id_modulo ?? "Sensor";
+  const sensorName = module.modulo ?? module.id_modulo ?? "Sensor";
+  const sensorCode = module.id_modulo ?? module.modulo ?? "Sensor";
   const keys = useMemo(() => numericKeysFrom(history ?? []), [history]);
   const [selectedKey, setSelectedKey] = useState<string | undefined>(undefined);
 
@@ -120,13 +121,13 @@ export const SensorCard: FC<SensorCardProps> = memo(({ module, history, areaId }
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <p className="text-xs uppercase tracking-[0.3em] text-muted-foreground">Sensor</p>
-            <CardTitle className="text-lg font-semibold text-[#1e293b] leading-tight truncate">{module.id_modulo}</CardTitle>
+            <CardTitle title={sensorName} className="text-lg font-semibold text-[#1e293b] leading-tight truncate">{sensorName}</CardTitle>
           </div>
-          <span className="rounded-full border border-border/70 px-2 py-1 text-xs font-medium text-[#1e293b] max-w-[120px] truncate">
-            {title }
+          <span title={sensorCode} className="rounded-full border border-border/70 px-2 py-1 text-xs font-medium text-[#1e293b] max-w-[140px] truncate shrink-0">
+            {sensorCode}
           </span>
         </div>
-        <p className="text-xs font-medium text-[#475569] truncate">{module.ubicacion || "Sin ubicación"}</p>
+        <p title={module.ubicacion || "Sin ubicación"} className="text-xs font-medium text-[#475569] truncate">{module.ubicacion || "Sin ubicación"}</p>
         {areaId && (
           <div className="flex flex-wrap gap-2 mt-2">
             <Button 

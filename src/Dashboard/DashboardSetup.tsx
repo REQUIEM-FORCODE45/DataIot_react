@@ -4,8 +4,10 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiEntidades } from "@/api/Sedes"
+import { apiDashboards, type DashboardDto } from "@/api/dashboards"
 import { usePermissions } from "@/hooks/usePermissions"
-import type { Entidad, Modulo } from "@/types/entidad"
+import { defaultWidgetIdsForDomain } from "./widgets/widgetDefs"
+import type { ActuatorConfig, Entidad, Modulo } from "@/types/entidad"
 import {
   LayoutDashboard,
   Building2,
@@ -15,10 +17,14 @@ import {
   Thermometer,
   Zap,
   Leaf,
+  SlidersHorizontal,
   Play,
+  Save,
+  FolderOpen,
+  Trash2,
 } from "lucide-react"
 
-type DomainKey = "temp" | "ambiente" | "energy"
+type DomainKey = "temp" | "ambiente" | "energy" | "actuator"
 
 interface SensorItem {
   id: string
@@ -26,6 +32,7 @@ interface SensorItem {
   domain: DomainKey
   areaName: string
   sedeName: string
+  actuatorConfig?: ActuatorConfig
 }
 
 interface SensorGroup {
@@ -39,13 +46,16 @@ const DOMAIN_META = {
   temp: { icon: Thermometer, color: "text-[#00554f]", label: "Temperatura" },
   ambiente: { icon: Leaf, color: "text-emerald-600", label: "Ambiente" },
   energy: { icon: Zap, color: "text-amber-600", label: "Energía" },
+  actuator: { icon: SlidersHorizontal, color: "text-indigo-600", label: "Actuadores" },
 } as const
 
 const hasPrefix = (lower: string, prefix: string): boolean =>
   lower.startsWith(prefix) || lower.includes(`_${prefix}`)
 
-const classifyDomain = (sensorId: string): DomainKey => {
+const classifyDomain = (sensorId: string, modulo?: Modulo): DomainKey => {
+  if (modulo?.categoria === "actuador" || Boolean(modulo?.actuator?.control_type)) return "actuator"
   const lower = sensorId.toLowerCase()
+  if (hasPrefix(lower, "act")) return "actuator"
   if (hasPrefix(lower, "mt")) return "temp"
   if (hasPrefix(lower, "amb")) return "ambiente"
   if (hasPrefix(lower, "ma")) return "ambiente"
@@ -70,6 +80,11 @@ export const DashboardSetup = () => {
   const [selectedEntityId, setSelectedEntityId] = useState<string>("")
   const [selectedSensorIds, setSelectedSensorIds] = useState<Set<string>>(new Set())
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set())
+  const [savedDashboards, setSavedDashboards] = useState<DashboardDto[]>([])
+  const [loadingSaved, setLoadingSaved] = useState(true)
+  const [savedError, setSavedError] = useState<string | null>(null)
+  const [newDashboardName, setNewDashboardName] = useState("")
+  const [savingDashboard, setSavingDashboard] = useState(false)
 
   const selectedEntity = useMemo(
     () => entities.find((e) => e._id === selectedEntityId) ?? null,
@@ -86,13 +101,14 @@ export const DashboardSetup = () => {
         area.modulos?.forEach((modulo, idx) => {
           const id = getModuleId(modulo, `${sede._id ?? sede.name}-${area._id ?? area.name}-${idx}`)
           if (!id) return
-          const domain = classifyDomain(id)
+          const domain = classifyDomain(id, modulo)
           sensors.push({
             id,
             label: getModuleLabel(modulo, id),
             domain,
             areaName: area.name,
             sedeName: sede.name,
+            ...(domain === "actuator" && modulo.actuator ? { actuatorConfig: modulo.actuator } : {}),
           })
         })
         if (sensors.length > 0) {
@@ -174,13 +190,70 @@ export const DashboardSetup = () => {
     navigate("/dashboard/view", { state: { sensors: selected } })
   }, [navigate, allSensors, selectedSensorIds])
 
+  const loadSaved = useCallback(async () => {
+    setLoadingSaved(true)
+    setSavedError(null)
+    try {
+      const res = await apiDashboards.list()
+      setSavedDashboards(res.dashboards)
+    } catch {
+      setSavedError("No se pudieron cargar los dashboards guardados (se usa modo local)")
+    } finally {
+      setLoadingSaved(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadSaved()
+  }, [loadSaved])
+
+  const handleSaveAndLaunch = useCallback(async () => {
+    const selected = allSensors.filter((s) => selectedSensorIds.has(s.id))
+    if (selected.length === 0) return
+    setSavingDashboard(true)
+    try {
+      const initialWidgetConfig: Record<string, string[]> = {}
+      selected.forEach((s) => {
+        initialWidgetConfig[s.id] = defaultWidgetIdsForDomain(s.domain)
+      })
+      const res = await apiDashboards.create({
+        name: newDashboardName.trim() || `Dashboard ${new Date().toLocaleString()}`,
+        gridVersion: 5,
+        sensors: selected,
+        sensorOrder: selected.map((s) => s.id),
+        widgetConfig: initialWidgetConfig,
+      })
+      navigate(`/dashboard/${res.dashboard.id}`, {
+        state: { sensors: selected, dashboardId: res.dashboard.id },
+      })
+    } catch {
+      setSavedError("No se pudo guardar el dashboard: se abre en modo local")
+      navigate("/dashboard/view", { state: { sensors: selected } })
+    } finally {
+      setSavingDashboard(false)
+    }
+  }, [navigate, allSensors, selectedSensorIds, newDashboardName])
+
+  const handleOpenSaved = useCallback((id: string) => {
+    navigate(`/dashboard/${id}`)
+  }, [navigate])
+
+  const handleDeleteSaved = useCallback(async (id: string) => {
+    try {
+      await apiDashboards.remove(id)
+      setSavedDashboards((prev) => prev.filter((d) => d.id !== id))
+    } catch {
+      setSavedError("No se pudo eliminar el dashboard")
+    }
+  }, [])
+
   const totalSedes = selectedEntity?.sedes?.length ?? 0
   const totalAreas = sensorGroups.length
   const totalSensors = allSensors.length
   const selectedCount = selectedSensorIds.size
 
   const selectedByDomain = useMemo(() => {
-    const counts: Record<DomainKey, number> = { temp: 0, ambiente: 0, energy: 0 }
+    const counts: Record<DomainKey, number> = { temp: 0, ambiente: 0, energy: 0, actuator: 0 }
     allSensors.forEach((s) => {
       if (selectedSensorIds.has(s.id)) {
         counts[s.domain]++
@@ -213,13 +286,78 @@ export const DashboardSetup = () => {
             onClick={handleLaunch}
             disabled={selectedCount === 0}
             size="sm"
-            className="h-8 gap-2 bg-[#003d3a] hover:bg-[#002f2d] text-white"
+            variant="outline"
+            className="h-8 gap-2 text-xs border-[#003d3a] text-[#003d3a] hover:bg-[#003d3a]/10"
           >
             <Play size={14} />
-            Iniciar Dashboard
+            Abrir sin guardar
           </Button>
         </div>
       </div>
+
+      <Card className="rounded-[12px] border border-black/10">
+        <CardHeader className="space-y-1">
+          <CardTitle className="text-base text-[#1e293b] flex items-center gap-2">
+            <FolderOpen size={16} className="text-[#00554f]" />
+            Dashboards guardados
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={newDashboardName}
+              onChange={(e) => setNewDashboardName(e.target.value)}
+              placeholder="Nombre del nuevo dashboard"
+              className="flex-1 min-w-[200px] rounded-md border border-black/10 bg-white px-3 py-2 text-sm"
+            />
+            <Button
+              onClick={handleSaveAndLaunch}
+              disabled={selectedCount === 0 || savingDashboard}
+              size="sm"
+              className="h-8 gap-2 bg-[#003d3a] hover:bg-[#002f2d] text-white"
+            >
+              <Save size={14} />
+              {savingDashboard ? "Guardando…" : `Guardar y abrir (${selectedCount})`}
+            </Button>
+          </div>
+          {savedError && <p className="text-xs text-amber-700">{savedError}</p>}
+          {loadingSaved ? (
+            <Skeleton className="h-10 rounded-[12px]" />
+          ) : savedDashboards.length === 0 ? (
+            <p className="text-xs text-[#64748b]">Aún no hay dashboards guardados.</p>
+          ) : (
+            <ul className="space-y-2">
+              {savedDashboards.map((d) => (
+                <li
+                  key={d.id}
+                  className="flex items-center gap-2 rounded-lg border border-black/10 bg-white px-3 py-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSaved(d.id)}
+                    className="min-w-0 flex-1 text-left"
+                    title="Abrir dashboard"
+                  >
+                    <p className="truncate text-sm font-semibold text-[#1e293b]">{d.name}</p>
+                    <p className="text-[11px] text-[#94a3b8]">
+                      {d.sensors?.length ?? 0} sensores · actualizado{" "}
+                      {d.updatedAt ? new Date(d.updatedAt).toLocaleString() : "—"}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSaved(d.id)}
+                    title="Eliminar dashboard (revoca sus enlaces)"
+                    className="rounded p-1.5 text-[#64748b] hover:bg-red-50 hover:text-red-600"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       {loadingEntities ? (
         <div className="space-y-4">
@@ -273,15 +411,15 @@ export const DashboardSetup = () => {
           </Card>
 
           <div className="rounded-[12px] border border-black/10 bg-[#e7ecf2] px-6 py-4 shadow-sm">
-            <div className="grid gap-4 sm:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               <article className="rounded-[12px] border border-black/10 bg-white px-4 py-3">
-                <p className="text-xs uppercase tracking-[0.3em] text-[#64748b]">Sensores</p>
+                <p className="text-xs uppercase tracking-[0.3em] text-[#64748b]">Módulos</p>
                 <div className="flex items-center gap-2 text-2xl font-semibold text-[#00554f]">
                   <Cpu size={20} />
                   <span>{totalSensors}</span>
                 </div>
               </article>
-              {(["temp", "ambiente", "energy"] as DomainKey[]).map((domain) => {
+              {(["temp", "ambiente", "energy", "actuator"] as DomainKey[]).map((domain) => {
                 const meta = DOMAIN_META[domain]
                 const Icon = meta.icon
                 return (

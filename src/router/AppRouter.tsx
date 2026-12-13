@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { AuthPage } from "../auth/pages/authPage";
 import { useAuthStore } from "../hooks/useAuthStore";
 import { HomeRouter } from "./HomeRouter";
+import { SharedDashboardPage } from "../pages/SharedDashboardPage";
 
 export const AppRouter = () => {
     const { status, checkAuthToken } = useAuthStore();
@@ -19,6 +20,8 @@ export const AppRouter = () => {
 
     return (
         <Routes>
+            {/* Ruta pública: fuera del gate de autenticación (no requiere login) */}
+            <Route path="/s/:token" element={<SharedDashboardPage />} />
             {
                 (status === "not-authenticated") ? (
                     <>
@@ -26,7 +29,7 @@ export const AppRouter = () => {
                         <Route path="/*" element={<Navigate to="/login" />} />
                     </>
                 ) : (
-                    <>                         
+                    <>
                         <Route path="/*" element={<HomeRouter />} />
                     </>
                 )

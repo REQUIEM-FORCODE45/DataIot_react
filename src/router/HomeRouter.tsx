@@ -68,6 +68,7 @@ export const HomeRouter = () => {
             <Route path="/profile" element={<Profile />} />
             <Route path="/dashboard" element={<DashboardSetup />} />
             <Route path="/dashboard/view" element={<DashboardView />} />
+            <Route path="/dashboard/:id" element={<DashboardView />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/api-keys" element={<ApiKeys />} />
             <Route path="/fleet" element={<FleetTrackingPage />} />

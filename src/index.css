@@ -80,6 +80,49 @@
     --sidebar-ring: oklch(0.708 0 0);
 }
 
+/*
+ * Variables por defecto de los widgets. Reproducen exactamente el look actual
+ * para que el dashboard privado no cambie. La vista compartida las sobrescribe
+ * inline con la apariencia guardada en el enlace.
+ */
+:root {
+    --widget-surface: #ffffff;
+    --widget-surface-alt: #f8fafc;
+    --widget-panel: #e7ecf2;
+    --widget-text: #1e293b;
+    --widget-muted: #64748b;
+    --widget-subtle: #94a3b8;
+    --widget-border: rgba(15, 23, 42, 0.10);
+    --widget-border-soft: rgba(15, 23, 42, 0.05);
+    --widget-accent: #00554f;
+    --widget-accent-strong: #003d3a;
+    --widget-accent-soft: #e6eeed;
+    --widget-on-accent: #ffffff;
+    --widget-grid: #f1f5f9;
+    --widget-axis: #64748b;
+
+    --state-ok: #059669;
+    --state-ok-soft: #d1fae5;
+    --state-ok-border: #6ee7b7;
+    --state-warn: #d97706;
+    --state-warn-soft: #fef3c7;
+    --state-warn-border: #fcd34d;
+    --state-danger: #dc2626;
+    --state-danger-soft: #fee2e2;
+    --state-danger-border: #fca5a5;
+    --state-info: #2563eb;
+    --state-info-soft: #dbeafe;
+    --state-info-border: #93c5fd;
+    --state-neutral: #475569;
+    --state-neutral-soft: #f1f5f9;
+    --state-neutral-border: #e2e8f0;
+
+    --domain-temp: #00554f;
+    --domain-energy: #d97706;
+    --domain-environment: #059669;
+    --domain-actuator: #4f46e5;
+}
+
 .dark {
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);

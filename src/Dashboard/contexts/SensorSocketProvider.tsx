@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { io, type Socket } from "socket.io-client"
 import type { SensorRealtimePayload } from "@/hooks/useSensorSocket"
-import { SensorSocketCtx, type SensorSocketContextValue } from "./SensorSocketContext"
+import { SensorSocketCtx, type SensorSocketContextValue, type ShareAuthContext } from "./SensorSocketContext"
 
 type UpdateCallback = (payload: SensorRealtimePayload) => void
 
-export const SensorSocketProvider = ({ children, sensorIds }: { children: ReactNode; sensorIds: string[] }) => {
+export const SensorSocketProvider = ({
+  children,
+  sensorIds,
+  shareAuth = null,
+}: {
+  children: ReactNode
+  sensorIds: string[]
+  shareAuth?: ShareAuthContext | null
+}) => {
   const [isConnected, setIsConnected] = useState(false)
   const socketRef = useRef<Socket | null>(null)
   const joinedRef = useRef<string[]>([])
@@ -89,8 +97,8 @@ export const SensorSocketProvider = ({ children, sensorIds }: { children: ReactN
   }, [])
 
   const value = useMemo<SensorSocketContextValue>(
-    () => ({ isConnected, subscribe }),
-    [isConnected, subscribe]
+    () => ({ isConnected, subscribe, shareAuth }),
+    [isConnected, subscribe, shareAuth]
   )
 
   return (
