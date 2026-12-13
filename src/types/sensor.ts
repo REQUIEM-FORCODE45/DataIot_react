@@ -51,6 +51,10 @@ export interface SensorHistoryResponse {
 export interface SensorHistoryGroup {
   data: SensorHistoryRecord[];
   config?: SensorConfigDocument[];
+  downsampled?: boolean;
+  totalRawCount?: number;
+  returnedCount?: number;
+  bucketMs?: number;
 }
 
 export type MultiSensorHistoryResponse = Record<string, SensorHistoryGroup>;

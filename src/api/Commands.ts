@@ -113,11 +113,36 @@ export const apiCommands = {
     const endParam = encodeURIComponent(end);
     return commandApi.get<MultiSensorHistoryResponse>(`/gets/${sensorsParam}/${initParam}/${endParam}/data`);
   },
-  getSensorsRangeAsync: (sensorIds: string[], init: string, end: string) => {
+  getSensorsRangeAsync: (
+    sensorIds: string[],
+    init: string,
+    end: string,
+    options?: { maxPoints?: number; fields?: string[] }
+  ) => {
     const sensorsParam = encodeURIComponent(sensorIds.join(","));
     const initParam = encodeURIComponent(init);
     const endParam = encodeURIComponent(end);
-    return commandApi.get<AsyncJobResponse>(`/gets/async/${sensorsParam}/${initParam}/${endParam}/data`);
+    const params: Record<string, string | number> = {};
+    if (options?.maxPoints) params.maxPoints = options.maxPoints;
+    if (options?.fields?.length) params.fields = options.fields.join(",");
+    return commandApi.get<AsyncJobResponse>(`/gets/async/${sensorsParam}/${initParam}/${endParam}/data`, {
+      params: Object.keys(params).length ? params : undefined,
+    });
+  },
+  exportSensorsCsv: (
+    sensorIds: string[],
+    init: string,
+    end: string,
+    fields?: string[]
+  ) => {
+    const sensorsParam = encodeURIComponent(sensorIds.join(","));
+    const initParam = encodeURIComponent(init);
+    const endParam = encodeURIComponent(end);
+    return commandApi.get<Blob>(`/export/csv/${sensorsParam}/${initParam}/${endParam}`, {
+      params: fields?.length ? { fields: fields.join(",") } : undefined,
+      responseType: "blob",
+      timeout: 180000,
+    });
   },
   getJobStatus: (jobId: string) => {
     return commandApi.get<JobStatusResponse>(`/job/${jobId}`);

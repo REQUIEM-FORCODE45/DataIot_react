@@ -1,16 +1,28 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiCommands } from "@/api/Commands";
 import { apiEntidades } from "@/api/Sedes";
+import { normalizeMongoColombiaTs } from "@/Dashboard/hooks/useColombiaTimestamp";
+import type { TimeSeriesData } from "@/components/UPlotTimeSeriesChart";
 import type { Entidad, Modulo } from "@/types/entidad";
-import type { SensorHistoryRecord } from "@/types/sensor";
+import type { SensorHistoryGroup, SensorHistoryRecord } from "@/types/sensor";
 import { usePermissions } from "@/hooks/usePermissions";
 import { Building2, Cpu, Layers, LineChart, RefreshCw, ChevronDown, Download } from "lucide-react";
 
-const PlotlyChart = lazy(() => import("@/components/PlotlyChart"));
+const UPlotTimeSeriesChart = lazy(() => import("@/components/UPlotTimeSeriesChart"));
+
+const CHART_MAX_POINTS = 1200;
+
+const QUICK_RANGES = [
+  { label: "24h", hours: 24 },
+  { label: "7 días", days: 7 },
+  { label: "30 días", days: 30 },
+  { label: "3 meses", days: 90 },
+  { label: "1 año", days: 365 },
+] as const;
 
 type SensorOption = {
   id: string;
@@ -27,14 +39,24 @@ type SensorGroup = {
   sensors: SensorOption[];
 };
 
-type ChartItem = {
+type ChartViewState = {
+  initDate: string;
+  endDate: string;
+  records: SensorHistoryRecord[];
+  downsampled: boolean;
+  totalRawCount?: number;
+  bucketMs?: number;
+};
+
+type ChartItem = ChartViewState & {
   id: string;
   sensorId: string;
   sensorLabel: string;
   valueKey: string;
-  initDate: string;
-  endDate: string;
-  records: SensorHistoryRecord[];
+  originalView: ChartViewState;
+  isZoomed: boolean;
+  isRefetching: boolean;
+  zoomError?: string | null;
 };
 
 const COMMON_VALUE_KEYS = ["value1", "value2", "value3", "value4", "temp"] as const;
@@ -97,24 +119,94 @@ const formatTimestamp = (value?: string) => {
   return match ? match[0].replace("T", " ") : value;
 };
 
-const PLOTLY_LAYOUT = {
-  margin: { l: 40, r: 12, t: 8, b: 36 },
-  paper_bgcolor: "transparent",
-  plot_bgcolor: "transparent",
-  xaxis: {
-    showgrid: false,
-    tickfont: { size: 9, color: "#64748b" },
-    linecolor: "#e2e8f0",
-  },
-  yaxis: {
-    showgrid: true,
-    gridcolor: "#f1f5f9",
-    tickfont: { size: 9, color: "#64748b" },
-    linecolor: "#e2e8f0",
-  },
+const parseWallTimeSeconds = (raw?: string): number | null => {
+  if (!raw) return null;
+  const normalized = normalizeMongoColombiaTs(raw);
+  if (!normalized) return null;
+  const match = normalized.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?/);
+  if (match) {
+    const [, y, m, d, hh, mm, ss = "0", msStr = "0"] = match;
+    const ms = Number(msStr.slice(0, 3).padEnd(3, "0"));
+    return Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss), ms) / 1000;
+  }
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) ? null : parsed / 1000;
 };
 
-const PLOTLY_CONFIG = { displayModeBar: false, responsive: true };
+const formatUtcToApiDate = (sec: number): string => {
+  const d = new Date(sec * 1000);
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  const hours = String(d.getUTCHours()).padStart(2, "0");
+  const minutes = String(d.getUTCMinutes()).padStart(2, "0");
+  const seconds = String(d.getUTCSeconds()).padStart(2, "0");
+  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+};
+
+const formatBucketDuration = (bucketMs?: number): string => {
+  if (!bucketMs || bucketMs <= 0) return "";
+  const totalSec = Math.round(bucketMs / 1000);
+  if (totalSec < 60) return `${totalSec}s`;
+  const totalMin = totalSec / 60;
+  if (totalMin < 60) return `${Math.round(totalMin)} min`;
+  const totalHours = totalMin / 60;
+  if (totalHours < 24) return `${totalHours.toFixed(1)}h`;
+  return `${(totalHours / 24).toFixed(1)}d`;
+};
+
+const fetchSensorRangeJob = async (
+  sensorId: string,
+  apiInit: string,
+  apiEnd: string,
+  options?: { maxPoints?: number; fields?: string[] },
+  onProgress?: (label: string) => void,
+  shouldAbort?: () => boolean
+): Promise<SensorHistoryGroup> => {
+  const jobResponse = await apiCommands.getSensorsRangeAsync([sensorId], apiInit, apiEnd, options);
+  const jobId = jobResponse.data?.jobId;
+  if (!jobId) {
+    throw new Error("No se pudo iniciar el procesamiento.");
+  }
+
+  onProgress?.("Procesando...");
+  const startTime = Date.now();
+  const TIMEOUT = 2 * 60 * 1000;
+  const INTERVAL = 1200;
+
+  while (true) {
+    await new Promise((resolve) => setTimeout(resolve, INTERVAL));
+    if (shouldAbort?.()) {
+      throw new Error("ABORTED");
+    }
+
+    const statusResponse = await apiCommands.getJobStatus(jobId);
+    const status = statusResponse.data?.status;
+
+    if (status === "completed") {
+      return statusResponse.data?.result?.[sensorId] ?? { data: [] };
+    }
+    if (status === "failed") {
+      throw new Error(statusResponse.data?.error ?? "Error en el procesamiento.");
+    }
+    if (Date.now() - startTime > TIMEOUT) {
+      throw new Error("Tiempo de espera agotado. Intenta con un rango menor.");
+    }
+
+    onProgress?.(`Procesando... ${Math.round((Date.now() - startTime) / 1000)}s`);
+  }
+};
+
+const saveBlob = (blob: Blob, filename: string): void => {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+};
 
 const generateCSV = (
   records: SensorHistoryRecord[],
@@ -134,18 +226,11 @@ const generateCSV = (
 
 const downloadCSV = (csv: string, filename: string): void => {
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  saveBlob(blob, filename);
 };
 
 const ChartSkeleton = () => (
-  <div className="w-full h-[240px] rounded-lg animate-pulse bg-[#f1f5f9]" />
+  <div className="w-full h-[250px] rounded-lg animate-pulse bg-[#f1f5f9]" />
 );
 
 const SensorValueChart = ({
@@ -155,48 +240,99 @@ const SensorValueChart = ({
   initDate,
   endDate,
   records,
+  downsampled,
+  totalRawCount,
+  bucketMs,
+  isZoomed,
+  isRefetching,
+  zoomError,
   onRemove,
   onDownload,
-}: ChartItem & { onRemove: () => void; onDownload: () => void }) => {
-  const points = useMemo<{ x: string; y: number }[]>(() => {
-    return records
-      .map((record) => ({
-        x: record.createAt ?? record.createdAt,
-        y: record[valueKey as keyof SensorHistoryRecord],
-      }))
-      .filter((point): point is { x: string; y: number } =>
-        typeof point.y === "number" && typeof point.x === "string"
-      );
-  }, [records, valueKey]);
+  onZoomRange,
+  onResetZoom,
+}: ChartItem & {
+  onRemove: () => void;
+  onDownload: () => void;
+  onZoomRange: (minSec: number, maxSec: number) => void;
+  onResetZoom: () => void;
+}) => {
+  const { seriesData, hasBands, lastRawIso } = useMemo(() => {
+    const minKey = `${valueKey}_min`;
+    const maxKey = `${valueKey}_max`;
+    const parsed: { ts: number; val: number; min: number | null; max: number | null; rawIso: string }[] = [];
 
-  const chartTrace = useMemo(() => {
-    if (points.length < 2) return null;
+    for (const record of records) {
+      const rawIso = record.createAt ?? record.createdAt;
+      const val = record[valueKey as keyof SensorHistoryRecord];
+      if (typeof val !== "number" || Number.isNaN(val) || typeof rawIso !== "string") continue;
+      const ts = parseWallTimeSeconds(rawIso);
+      if (ts === null) continue;
+
+      const rawMin = record[minKey as keyof SensorHistoryRecord];
+      const rawMax = record[maxKey as keyof SensorHistoryRecord];
+      parsed.push({
+        ts,
+        val,
+        min: typeof rawMin === "number" && !Number.isNaN(rawMin) ? rawMin : null,
+        max: typeof rawMax === "number" && !Number.isNaN(rawMax) ? rawMax : null,
+        rawIso,
+      });
+    }
+
+    parsed.sort((a, b) => a.ts - b.ts);
+
+    const timestamps: number[] = [];
+    const values: number[] = [];
+    const mins: (number | null)[] = [];
+    const maxs: (number | null)[] = [];
+    let anyBand = false;
+
+    for (const item of parsed) {
+      timestamps.push(item.ts);
+      values.push(item.val);
+      mins.push(item.min);
+      maxs.push(item.max);
+      if (item.min !== null && item.max !== null) {
+        anyBand = true;
+      }
+    }
+
+    const data: TimeSeriesData = anyBand
+      ? { timestamps, values, mins, maxs }
+      : { timestamps, values };
+
     return {
-      type: "scatter" as const,
-      mode: "lines" as const,
-      line: { color: "#00554f", width: 2 },
-      fill: "tozeroy" as const,
-      fillcolor: "rgba(0, 85, 79, 0.08)",
-      x: points.map((p) => p.x),
-      y: points.map((p) => p.y as number),
+      seriesData: data,
+      hasBands: Boolean(downsampled && anyBand),
+      lastRawIso: parsed[parsed.length - 1]?.rawIso,
     };
-  }, [points]);
+  }, [records, valueKey, downsampled]);
 
-  const lastPoint = points[points.length - 1];
+  const bucketText = formatBucketDuration(bucketMs);
 
   return (
-    <Card className="min-h-[280px] border border-border bg-card/90 shadow-sm transition hover:shadow-md">
+    <Card className="min-h-[300px] border border-border bg-card/90 shadow-sm transition hover:shadow-md">
       <CardHeader className="space-y-1 pb-2">
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-xs uppercase tracking-[0.3em] text-muted-foreground">Sensor</p>
             <CardTitle className="text-lg leading-tight">{sensorId}</CardTitle>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {isRefetching && (
+              <span className="rounded-full bg-[#00554f]/10 px-2 py-0.5 text-[11px] font-medium text-[#00554f] animate-pulse">
+                Cargando detalle...
+              </span>
+            )}
+            {isZoomed && !isRefetching && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                Zoom activo (doble clic para salir)
+              </span>
+            )}
             <span className="rounded-full border border-border/70 px-2 py-1 text-xs font-semibold text-[#1e293b]">
               {getValueLabel(valueKey)}
             </span>
-            <Button size="sm" variant="ghost" onClick={onDownload} className="text-[#003d3a] hover:bg-[#003d3a]/10">
+            <Button size="sm" variant="ghost" onClick={onDownload} title="Descargar CSV" className="text-[#003d3a] hover:bg-[#003d3a]/10">
               <Download size={14} />
             </Button>
             <Button size="sm" variant="ghost" onClick={onRemove} className="text-[#003d3a] hover:bg-[#003d3a]/10">
@@ -205,27 +341,38 @@ const SensorValueChart = ({
           </div>
         </div>
         <p className="text-xs text-muted-foreground">{sensorLabel}</p>
-        <p className="text-xs font-medium text-[#475569]">
-          <span className="font-semibold text-[#1e293b]">{initDate}</span> → <span className="font-semibold text-[#1e293b]">{endDate}</span>
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[#475569]">
+          <p>
+            <span className="font-semibold text-[#1e293b]">{initDate}</span> → <span className="font-semibold text-[#1e293b]">{endDate}</span>
+          </p>
+          {downsampled && (
+            <span className="text-[11px] text-[#00554f]">
+              {seriesData.timestamps.length.toLocaleString("es-CO")} intervalos{bucketText ? ` (~${bucketText})` : ""} ·{" "}
+              {totalRawCount?.toLocaleString("es-CO") ?? ""} lecturas · Prom + Mín/Máx
+            </span>
+          )}
+        </div>
+        {zoomError && <p className="text-xs text-amber-600">{zoomError}</p>}
       </CardHeader>
       <CardContent className="space-y-3 pt-0">
-        {chartTrace ? (
+        {seriesData.timestamps.length >= 2 ? (
           <Suspense fallback={<ChartSkeleton />}>
-            <PlotlyChart
-              data={[chartTrace]}
-              layout={PLOTLY_LAYOUT}
-              config={PLOTLY_CONFIG}
-              style={{ width: "100%", height: "240px" }}
+            <UPlotTimeSeriesChart
+              seriesData={seriesData}
+              label={getValueLabel(valueKey)}
+              height={250}
+              hasBands={hasBands}
+              onZoomRange={onZoomRange}
+              onResetZoom={onResetZoom}
             />
           </Suspense>
         ) : (
           <p className="text-sm text-muted-foreground">
-            {points.length === 0 ? "Sin lecturas" : "Sin suficientes lecturas"}
+            {seriesData.timestamps.length === 0 ? "Sin lecturas" : "Sin suficientes lecturas"}
           </p>
         )}
         <p className="text-xs font-medium text-[#64748b]">
-          {lastPoint?.x ? `Última lectura: ${formatTimestamp(String(lastPoint.x))}` : "Sin fecha de lectura"}
+          {lastRawIso ? `Última lectura: ${formatTimestamp(lastRawIso)}` : "Sin fecha de lectura"}
         </p>
       </CardContent>
     </Card>
@@ -245,7 +392,14 @@ export const EntityCharts = () => {
   const [detectedValueKeys, setDetectedValueKeys] = useState<string[]>([]);
   const [detectingValues, setDetectingValues] = useState(false);
   const [pollingStatus, setPollingStatus] = useState<string | null>(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const zoomSeqRef = useRef<Record<string, number>>({});
+  const chartItemsRef = useRef<ChartItem[]>([]);
   const { filterEntitiesByAccess } = usePermissions();
+
+  useEffect(() => {
+    chartItemsRef.current = chartItems;
+  }, [chartItems]);
 
   const now = useMemo(() => new Date(), []);
   const [initDate, setInitDate] = useState(() => {
@@ -396,6 +550,18 @@ export const EntityCharts = () => {
     }
   }, [selectedSensorId, detectAndSetValues]);
 
+  const applyQuickRange = useCallback((preset: { hours?: number; days?: number }) => {
+    const end = new Date();
+    const start = new Date(end);
+    if (preset.hours) {
+      start.setHours(start.getHours() - preset.hours);
+    } else if (preset.days) {
+      start.setDate(start.getDate() - preset.days);
+    }
+    setInitDate(toLocalInputValue(start));
+    setEndDate(toLocalInputValue(end));
+  }, []);
+
   const addCharts = useCallback(async () => {
     if (!selectedSensorId || selectedValues.size === 0 || !initDate || !endDate) {
       setHistoryError("Selecciona sensor y variables.");
@@ -411,90 +577,168 @@ export const EntityCharts = () => {
         setLoadingHistory(false);
         return;
       }
-      
+
       const apiInit = toApiDate(initDate);
       const apiEnd = toApiDate(endDate);
-      
-      const jobResponse = await apiCommands.getSensorsRangeAsync([sensorId], apiInit, apiEnd);
-      const jobId = jobResponse.data?.jobId;
-      
-      if (!jobId) {
-        setHistoryError("No se pudo iniciar el procesamiento.");
-        setLoadingHistory(false);
-        setPollingStatus(null);
-        return;
-      }
-      
-      setPollingStatus("Procesando...");
-      const startTime = Date.now();
-      const TIMEOUT = 2 * 60 * 1000;
-      const INTERVAL = 2000;
-      
-      let result: Record<string, { data: SensorHistoryRecord[] }> | undefined;
-      
-      while (true) {
-        await new Promise((resolve) => setTimeout(resolve, INTERVAL));
-        
-        const statusResponse = await apiCommands.getJobStatus(jobId);
-        const status = statusResponse.data?.status;
-        
-        if (status === "completed") {
-          result = statusResponse.data?.result;
-          break;
-        }
-        
-        if (status === "failed") {
-          setHistoryError(statusResponse.data?.error ?? "Error en el procesamiento.");
-          setLoadingHistory(false);
-          setPollingStatus(null);
-          return;
-        }
-        
-        if (Date.now() - startTime > TIMEOUT) {
-          setHistoryError("Tiempo de espera agotado. Intenta con un rango menor.");
-          setLoadingHistory(false);
-          setPollingStatus(null);
-          return;
-        }
-        
-        setPollingStatus(`Procesando... ${Math.round((Date.now() - startTime) / 1000)}s`);
-      }
-      
+      const selectedKeys = Array.from(selectedValues);
+
+      const groupResult = await fetchSensorRangeJob(
+        sensorId,
+        apiInit,
+        apiEnd,
+        { maxPoints: CHART_MAX_POINTS, fields: selectedKeys },
+        (statusText) => setPollingStatus(statusText)
+      );
+
       const additions: ChartItem[] = [];
-      const records = result?.[sensorId]?.data ?? [];
-      
+      const records = groupResult.data ?? [];
+      const downsampled = Boolean(groupResult.downsampled);
+
       selectedValues.forEach((valueKey) => {
         const validRecords = records.filter((r: SensorHistoryRecord) => {
           const val = r[valueKey as keyof SensorHistoryRecord];
           return typeof val === "number" && !isNaN(val);
         });
         if (validRecords.length > 0) {
+          const viewState: ChartViewState = {
+            initDate: apiInit,
+            endDate: apiEnd,
+            records: validRecords,
+            downsampled,
+            totalRawCount: groupResult.totalRawCount,
+            bucketMs: groupResult.bucketMs,
+          };
           additions.push({
+            ...viewState,
             id: `${sensorId}-${valueKey}-${apiInit}-${apiEnd}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
             sensorId,
             sensorLabel: sensor.label,
             valueKey,
-            initDate: apiInit,
-            endDate: apiEnd,
-            records: validRecords,
+            originalView: viewState,
+            isZoomed: false,
+            isRefetching: false,
+            zoomError: null,
           });
         }
       });
-      
+
       if (additions.length === 0) {
         setHistoryError("No se encontraron datos para las variables seleccionadas.");
       } else {
         setChartItems((prev) => [...prev, ...additions]);
       }
-    } catch {
-      setHistoryError("No fue posible cargar el histórico.");
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : "No fue posible cargar el histórico.");
     } finally {
       setLoadingHistory(false);
       setPollingStatus(null);
     }
   }, [selectedSensorId, selectedValues, initDate, endDate, sensorMap]);
 
+  const handleZoomRange = useCallback(async (chartId: string, minSec: number, maxSec: number) => {
+    const targetItem = chartItemsRef.current.find((c) => c.id === chartId);
+    if (!targetItem) return;
+
+    const seq = (zoomSeqRef.current[chartId] ?? 0) + 1;
+    zoomSeqRef.current[chartId] = seq;
+
+    const newInit = formatUtcToApiDate(minSec);
+    const newEnd = formatUtcToApiDate(maxSec);
+
+    setChartItems((prev) =>
+      prev.map((item) =>
+        item.id === chartId
+          ? { ...item, isRefetching: true, isZoomed: true, zoomError: null }
+          : item
+      )
+    );
+
+    try {
+      const groupResult = await fetchSensorRangeJob(
+        targetItem.sensorId,
+        newInit,
+        newEnd,
+        { maxPoints: CHART_MAX_POINTS, fields: [targetItem.valueKey] },
+        undefined,
+        () => zoomSeqRef.current[chartId] !== seq
+      );
+
+      if (zoomSeqRef.current[chartId] !== seq) return;
+
+      const validRecords = (groupResult.data ?? []).filter((r: SensorHistoryRecord) => {
+        const val = r[targetItem.valueKey as keyof SensorHistoryRecord];
+        return typeof val === "number" && !isNaN(val);
+      });
+
+      if (validRecords.length < 2) {
+        setChartItems((prev) =>
+          prev.map((item) =>
+            item.id === chartId
+              ? {
+                  ...item,
+                  isRefetching: false,
+                  zoomError: "Sin suficientes lecturas en este sub-rango (doble clic para restaurar).",
+                }
+              : item
+          )
+        );
+        return;
+      }
+
+      setChartItems((prev) =>
+        prev.map((item) =>
+          item.id === chartId
+            ? {
+                ...item,
+                initDate: newInit,
+                endDate: newEnd,
+                records: validRecords,
+                downsampled: Boolean(groupResult.downsampled),
+                totalRawCount: groupResult.totalRawCount,
+                bucketMs: groupResult.bucketMs,
+                isZoomed: true,
+                isRefetching: false,
+                zoomError: null,
+              }
+            : item
+        )
+      );
+    } catch (err) {
+      if (err instanceof Error && err.message === "ABORTED") return;
+      if (zoomSeqRef.current[chartId] !== seq) return;
+      setChartItems((prev) =>
+        prev.map((item) =>
+          item.id === chartId
+            ? {
+                ...item,
+                isRefetching: false,
+                zoomError: "No se pudo cargar el detalle del rango seleccionado.",
+              }
+            : item
+        )
+      );
+    }
+  }, []);
+
+  const handleResetZoom = useCallback((chartId: string) => {
+    zoomSeqRef.current[chartId] = (zoomSeqRef.current[chartId] ?? 0) + 1;
+    setChartItems((prev) =>
+      prev.map((item) =>
+        item.id === chartId
+          ? {
+              ...item,
+              ...item.originalView,
+              isZoomed: false,
+              isRefetching: false,
+              zoomError: null,
+            }
+          : item
+      )
+    );
+  }, []);
+
   const removeChart = useCallback((id: string) => {
+    zoomSeqRef.current[id] = (zoomSeqRef.current[id] ?? 0) + 1;
     setChartItems((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
@@ -502,14 +746,54 @@ export const EntityCharts = () => {
     setChartItems([]);
   }, []);
 
-  const downloadSingleCSV = useCallback((item: ChartItem) => {
-    const csv = generateCSV(item.records, [item.valueKey]);
-    const filename = `${item.sensorId}_${item.valueKey}_${item.initDate.replace(/\s|T/g, "-")}_${item.endDate.replace(/\s|T/g, "-")}.csv`;
-    downloadCSV(csv, filename);
+  const downloadSingleCSV = useCallback(async (item: ChartItem) => {
+    const filename = `${item.sensorId}_${item.valueKey}_${item.initDate.replace(/[:\sT]/g, "-")}_${item.endDate.replace(/[:\sT]/g, "-")}.csv`;
+    if (!item.downsampled) {
+      const csv = generateCSV(item.records, [item.valueKey]);
+      downloadCSV(csv, filename);
+      return;
+    }
+
+    setExportingCsv(true);
+    setHistoryError(null);
+    try {
+      const response = await apiCommands.exportSensorsCsv(
+        [item.sensorId],
+        item.initDate,
+        item.endDate,
+        [item.valueKey]
+      );
+      saveBlob(response.data, filename);
+    } catch {
+      setHistoryError("No se pudo descargar el CSV completo; intenta con un rango menor.");
+    } finally {
+      setExportingCsv(false);
+    }
   }, []);
 
-  const downloadAllCSV = useCallback(() => {
+  const downloadAllCSV = useCallback(async () => {
     const valueKeys = [...new Set(chartItems.map((item) => item.valueKey))];
+    const hasDownsampled = chartItems.some((item) => item.downsampled);
+
+    if (hasDownsampled) {
+      const sensorIds = [...new Set(chartItems.map((item) => item.sensorId))];
+      const apiInit = toApiDate(initDate);
+      const apiEnd = toApiDate(endDate);
+      const filename = `historico_${selectedEntityId}_${apiInit.replace(/[:\sT]/g, "-")}_${apiEnd.replace(/[:\sT]/g, "-")}.csv`;
+
+      setExportingCsv(true);
+      setHistoryError(null);
+      try {
+        const response = await apiCommands.exportSensorsCsv(sensorIds, apiInit, apiEnd, valueKeys);
+        saveBlob(response.data, filename);
+      } catch {
+        setHistoryError("No se pudo exportar el CSV completo.");
+      } finally {
+        setExportingCsv(false);
+      }
+      return;
+    }
+
     const allRecords = chartItems.flatMap((item) => item.records);
     allRecords.sort((a, b) => {
       const dateA = a.createAt ?? a.createdAt ?? "";
@@ -607,6 +891,22 @@ export const EntityCharts = () => {
                 className="text-sm"
               />
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] uppercase tracking-[0.3em] text-[#64748b]">Rangos rápidos</span>
+            {QUICK_RANGES.map((preset) => (
+              <Button
+                key={preset.label}
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => applyQuickRange(preset)}
+                className="h-7 text-xs border-[#003d3a]/30 text-[#003d3a] hover:bg-[#003d3a] hover:text-white"
+              >
+                {preset.label}
+              </Button>
+            ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -734,9 +1034,9 @@ export const EntityCharts = () => {
               <div className="flex items-center gap-2">
                 {chartItems.length > 0 && (
                   <>
-                    <Button size="sm" variant="outline" onClick={downloadAllCSV} className="h-7 text-xs border-[#003d3a] text-[#003d3a] hover:bg-[#003d3a] hover:text-white gap-1">
+                    <Button size="sm" variant="outline" disabled={exportingCsv} onClick={downloadAllCSV} className="h-7 text-xs border-[#003d3a] text-[#003d3a] hover:bg-[#003d3a] hover:text-white gap-1">
                       <Download size={14} />
-                      CSV
+                      {exportingCsv ? "Exportando..." : "CSV"}
                     </Button>
                     <Button size="sm" variant="outline" onClick={clearCharts} className="h-7 text-xs border-red-600 text-red-600 hover:bg-red-600 hover:text-white gap-1">
                       Eliminar todo
@@ -758,6 +1058,8 @@ export const EntityCharts = () => {
                     {...item}
                     onRemove={() => removeChart(item.id)}
                     onDownload={() => downloadSingleCSV(item)}
+                    onZoomRange={(minSec, maxSec) => handleZoomRange(item.id, minSec, maxSec)}
+                    onResetZoom={() => handleResetZoom(item.id)}
                   />
                 ))}
               </div>
