@@ -1,4 +1,4 @@
-import type { ActuatorConfig } from "@/types/entidad"
+import type { ActuatorConfig, Modulo } from "@/types/entidad"
 
 export type DomainKey = "temp" | "energy" | "ambiente" | "actuator"
 
@@ -70,3 +70,23 @@ export const defaultWidgetIdsForDomain = (domain: DomainKey): string[] => {
   const allIds = ALL_WIDGET_IDS_BY_DOMAIN[domain] ?? []
   return domain === "energy" ? allIds.filter((id) => id !== "frequency") : allIds
 }
+
+const hasPrefix = (lower: string, prefix: string): boolean =>
+  lower.startsWith(prefix) || lower.includes(`_${prefix}`)
+
+export const classifyModuleDomain = (sensorId: string, modulo?: Modulo): DomainKey => {
+  if (modulo?.categoria === "actuador" || Boolean(modulo?.actuator?.control_type)) return "actuator"
+  const lower = sensorId.toLowerCase()
+  if (hasPrefix(lower, "act")) return "actuator"
+  if (hasPrefix(lower, "mt")) return "temp"
+  if (hasPrefix(lower, "amb")) return "ambiente"
+  if (hasPrefix(lower, "ma")) return "ambiente"
+  if (hasPrefix(lower, "me")) return "energy"
+  return "ambiente"
+}
+
+export const getModuleId = (module: Modulo, fallback: string): string =>
+  module.id_modulo ?? module._id ?? module.modulo ?? fallback
+
+export const getModuleLabel = (module: Modulo, id: string): string =>
+  module.modulo ?? module.id_modulo ?? id

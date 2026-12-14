@@ -67,6 +67,80 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   { name: "Oscuro", background: "#0f172a", surface: "#1e293b", text: "#f1f5f9", muted: "#94a3b8" },
 ]
 
+export interface ThemePreset {
+  name: string
+  subtitle: string
+  accent: string
+  accentStrong: string
+  background: string
+  surface: string
+  text: string
+  muted: string
+}
+
+export const THEME_PRESETS: ThemePreset[] = [
+  {
+    name: "Esmeralda DataIoT",
+    subtitle: "Claro institucional",
+    accent: "#00554f",
+    accentStrong: "#003d3a",
+    background: "#f8fafc",
+    surface: "#ffffff",
+    text: "#1e293b",
+    muted: "#64748b",
+  },
+  {
+    name: "Noche Ártica",
+    subtitle: "Azul profundo y cian",
+    accent: "#0284c7",
+    accentStrong: "#0369a1",
+    background: "#0b1120",
+    surface: "#131c31",
+    text: "#f1f5f9",
+    muted: "#94a3b8",
+  },
+  {
+    name: "Obsidiana & Jade",
+    subtitle: "Oscuro minimalista",
+    accent: "#059669",
+    accentStrong: "#047857",
+    background: "#090d16",
+    surface: "#111827",
+    text: "#f8fafc",
+    muted: "#9ca3af",
+  },
+  {
+    name: "Índigo Ejecutivo",
+    subtitle: "Pizarra limpia",
+    accent: "#3730a3",
+    accentStrong: "#312e81",
+    background: "#f1f5f9",
+    surface: "#ffffff",
+    text: "#0f172a",
+    muted: "#475569",
+  },
+  {
+    name: "Arena & Terracota",
+    subtitle: "Cálido editorial",
+    accent: "#b45309",
+    accentStrong: "#92400e",
+    background: "#faf7f2",
+    surface: "#ffffff",
+    text: "#292524",
+    muted: "#78716c",
+  },
+  {
+    name: "Grafito & Ámbar",
+    subtitle: "Industrial nocturno",
+    accent: "#d97706",
+    accentStrong: "#b45309",
+    background: "#18181b",
+    surface: "#27272a",
+    text: "#fafafa",
+    muted: "#a1a1aa",
+  },
+]
+
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 const LOGO_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,/
 const MAX_LOGO_CHARS = 90000

@@ -42,9 +42,17 @@ const deriveSharedBase = (): string => {
 };
 
 const sharedBaseUrl = deriveSharedBase();
+const commandBaseUrl = import.meta.env.VITE_COMMAND_BASE_URL
+  ? String(import.meta.env.VITE_COMMAND_BASE_URL).replace(/\/+$/, "")
+  : "";
 
 const sharedApi = axios.create({
   baseURL: sharedBaseUrl,
+  withCredentials: true,
+});
+
+const sharedCommandApi = axios.create({
+  baseURL: commandBaseUrl || sharedBaseUrl,
   withCredentials: true,
 });
 
@@ -129,11 +137,12 @@ export const apiShared = {
     record?: Record<string, unknown>;
     msg?: string;
   }> => {
-    const response = await sharedApi.post(
-      `/api/shared/${token}/actuators/${encodeURIComponent(actuatorId)}/command`,
-      body,
-      { headers: shareHeaders(shareToken) }
-    );
+    const path = commandBaseUrl
+      ? `/shared/${token}/actuators/${encodeURIComponent(actuatorId)}/command`
+      : `/api/shared/${token}/actuators/${encodeURIComponent(actuatorId)}/command`;
+    const response = await sharedCommandApi.post(path, body, {
+      headers: shareHeaders(shareToken),
+    });
     return response.data;
   },
 };

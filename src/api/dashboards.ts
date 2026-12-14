@@ -42,6 +42,7 @@ export interface ShareInfo {
   id?: string;
   name: string;
   prefix: string;
+  token?: string | null;
   expires_at: string;
   protected?: boolean;
   last_used_at?: string | null;

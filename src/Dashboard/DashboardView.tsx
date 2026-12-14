@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { useLocation, useParams, Navigate } from "react-router-dom"
-import { ArrowLeft, Settings2, GripVertical, Pencil, Lock, RotateCcw, Share2, Cloud, CloudOff, AlertTriangle } from "lucide-react"
+import { ArrowLeft, Settings2, GripVertical, Pencil, Lock, RotateCcw, Share2, Cloud, CloudOff, AlertTriangle, Cpu } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { SensorSocketProvider } from "./contexts/SensorSocketProvider"
 import { SensorRuntimeHost } from "./components/SensorRuntimeHost"
@@ -23,6 +23,7 @@ import {
 import { useDashboardSync, type DashboardSnapshot } from "./hooks/useDashboardSync"
 import { DEFAULT_LIMITS } from "./hooks/usePersistedLimits"
 import { ShareDialog } from "./components/ShareDialog"
+import { DashboardSensorsDialog } from "./components/DashboardSensorsDialog"
 import type { DashboardDto } from "@/api/dashboards"
 
 const SPAN_BADGE: Record<number, string> = { 1: "S", 2: "M", 3: "L" }
@@ -77,6 +78,7 @@ const DashboardContent = ({
   const [dashboardName, setDashboardName] = useState("Mi dashboard")
   const [limitsTick, setLimitsTick] = useState(0)
   const [shareOpen, setShareOpen] = useState(false)
+  const [sensorsOpen, setSensorsOpen] = useState(false)
 
   const [widgetConfig, setWidgetConfig] = useState<Map<string, Set<string>>>(() => {
     const map = new Map<string, Set<string>>()
@@ -109,6 +111,17 @@ const DashboardContent = ({
     setWidgetConfig((prev) => {
       const next = new Map(prev)
       next.set(sensorId, defaultSetFor(domain))
+      return next
+    })
+  }, [])
+
+  const handleUpdateSensors = useCallback((nextSensors: DashboardSensorItem[]) => {
+    setSensors(nextSensors)
+    setWidgetConfig((prev) => {
+      const next = new Map<string, Set<string>>()
+      nextSensors.forEach((s) => {
+        next.set(s.id, prev.get(s.id) ?? defaultSetFor(s.domain))
+      })
       return next
     })
   }, [])
@@ -462,7 +475,16 @@ const DashboardContent = ({
             </div>
             {syncBadge}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              onClick={() => setSensorsOpen(true)}
+              size="sm"
+              variant="outline"
+              className="h-8 gap-2 text-xs border-[#003d3a] text-[#003d3a] hover:bg-[#003d3a]/10"
+            >
+              <Cpu size={14} />
+              Editar módulos
+            </Button>
             {dashboardId && (
               <Button
                 onClick={() => setShareOpen(true)}
@@ -602,6 +624,12 @@ const DashboardContent = ({
           </div>
         )}
         <ShareDialog open={shareOpen} onOpenChange={setShareOpen} dashboardId={dashboardId} />
+        <DashboardSensorsDialog
+          open={sensorsOpen}
+          onOpenChange={setSensorsOpen}
+          currentSensors={sensors}
+          onSave={handleUpdateSensors}
+        />
       </div>
     </SensorSocketProvider>
   )

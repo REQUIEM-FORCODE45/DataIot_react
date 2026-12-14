@@ -1,7 +1,7 @@
-import { useState, type PointerEvent as ReactPointerEvent } from "react"
+import { useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react"
 import {
   Thermometer, Zap, Leaf, SlidersHorizontal, Settings2,
-  MousePointerClick, Power, Radio, Minus, Plus, ChevronDown,
+  MousePointerClick, Power, Radio, Minus, Plus, ChevronDown, Check,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -58,8 +58,10 @@ const ActuatorControlBody = ({
 }) => {
   const [draggingVal, setDraggingVal] = useState<number | null>(null)
   const [pulseFlash, setPulseFlash] = useState(false)
+  const [sliderInputDraft, setSliderInputDraft] = useState<string | null>(null)
 
   const shownSlider = draggingVal ?? entry.sliderValue
+  const inputDisplayValue = sliderInputDraft ?? String(shownSlider)
   const sourceLabel =
     entry.lastSource === "device"
       ? "Confirmado ESP32"
@@ -78,7 +80,22 @@ const ActuatorControlBody = ({
   const handleStepSlider = (delta: number) => {
     const next = Math.min(entry.max, Math.max(entry.min, Number((shownSlider + delta).toFixed(4))))
     setDraggingVal(null)
+    setSliderInputDraft(null)
     entry.commitSlider(next)
+  }
+
+  const handleCommitTypedSlider = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const raw = (sliderInputDraft ?? String(shownSlider)).trim().replace(",", ".")
+    const parsed = Number(raw)
+    if (!raw || !Number.isFinite(parsed)) {
+      setSliderInputDraft(null)
+      return
+    }
+    const clamped = Math.min(entry.max, Math.max(entry.min, parsed))
+    setDraggingVal(null)
+    setSliderInputDraft(null)
+    entry.commitSlider(clamped)
   }
 
   return (
@@ -147,14 +164,45 @@ const ActuatorControlBody = ({
 
       {entry.controlType === "slider" && (
         <div className="space-y-3 py-1">
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs text-[var(--widget-muted)]">
               Rango: {entry.min}{entry.unit} – {entry.max}{entry.unit}
             </span>
-            <span className="text-2xl font-bold text-[var(--widget-accent)] tabular-nums">
-              {shownSlider}
-              {entry.unit && <span className="text-sm font-medium text-[var(--widget-muted)] ml-1">{entry.unit}</span>}
-            </span>
+            <form onSubmit={handleCommitTypedSlider} className="flex items-center gap-1.5">
+              <input
+                type="number"
+                inputMode="decimal"
+                min={entry.min}
+                max={entry.max}
+                step={entry.step}
+                disabled={entry.sending}
+                value={inputDisplayValue}
+                onChange={(e) => setSliderInputDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setSliderInputDraft(null)
+                    e.currentTarget.blur()
+                  }
+                }}
+                aria-label={`Valor numérico ${sensor.label || sensor.id}`}
+                title={`Ingresa un valor entre ${entry.min} y ${entry.max} y presiona Enter`}
+                className="w-20 rounded-md border border-[var(--widget-border)] bg-[var(--widget-surface-alt)] px-2 py-1 text-right text-lg font-bold text-[var(--widget-accent)] tabular-nums focus:border-[var(--widget-accent)] focus:outline-none"
+              />
+              {entry.unit && (
+                <span className="text-sm font-medium text-[var(--widget-muted)]">{entry.unit}</span>
+              )}
+              {sliderInputDraft !== null && (
+                <Button
+                  type="submit"
+                  size="icon-sm"
+                  disabled={entry.sending}
+                  title="Aplicar valor (Enter)"
+                  className="h-7 w-7 bg-[var(--widget-accent)] text-[var(--widget-on-accent)] hover:bg-[var(--widget-accent-strong)]"
+                >
+                  <Check size={13} />
+                </Button>
+              )}
+            </form>
           </div>
 
           <div className="flex items-center gap-3">
@@ -176,10 +224,14 @@ const ActuatorControlBody = ({
               value={[shownSlider]}
               disabled={entry.sending}
               onValueChange={(vals) => {
-                if (typeof vals[0] === "number") setDraggingVal(vals[0])
+                if (typeof vals[0] === "number") {
+                  setSliderInputDraft(null)
+                  setDraggingVal(vals[0])
+                }
               }}
               onValueCommit={(vals) => {
                 setDraggingVal(null)
+                setSliderInputDraft(null)
                 if (typeof vals[0] === "number") entry.commitSlider(vals[0])
               }}
               className="flex-1"

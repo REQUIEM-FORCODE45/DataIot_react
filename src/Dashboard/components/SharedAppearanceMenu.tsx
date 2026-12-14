@@ -23,6 +23,7 @@ import {
   ACCENT_PRESETS,
   BACKGROUND_PRESETS,
   DEFAULT_APPEARANCE,
+  THEME_PRESETS,
   appearanceToCssVars,
   isDarkColor,
   isHexColor,
@@ -30,6 +31,7 @@ import {
   normalizeAppearance,
   type BackgroundPreset,
   type SharedAppearance,
+  type ThemePreset,
 } from "@/types/shared-appearance"
 
 interface SharedAppearanceMenuProps {
@@ -93,6 +95,18 @@ export const SharedAppearanceMenu = ({
   const applySurface = (surface: string) => {
     if (!isHexColor(surface)) return
     setDraft((prev) => ({ ...prev, surface: surface.toLowerCase() }))
+  }
+
+  const applyThemePreset = (preset: ThemePreset) => {
+    setDraft((prev) => ({
+      ...prev,
+      accent: preset.accent,
+      accentStrong: preset.accentStrong,
+      background: preset.background,
+      surface: preset.surface,
+      text: preset.text,
+      muted: preset.muted,
+    }))
   }
 
   const applyBackgroundColor = (background: string) => {
@@ -223,6 +237,58 @@ export const SharedAppearanceMenu = ({
               <p className="text-[10px] text-[var(--shared-muted)]">
                 Cabecera, widgets y gráficas usan los mismos colores.
               </p>
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[var(--shared-muted)]">
+              Temas elegantes
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {THEME_PRESETS.map((preset) => {
+                const selected =
+                  draft.accent.toLowerCase() === preset.accent.toLowerCase() &&
+                  draft.background.toLowerCase() === preset.background.toLowerCase() &&
+                  draft.surface.toLowerCase() === preset.surface.toLowerCase()
+                return (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => applyThemePreset(preset)}
+                    className={`rounded-lg border p-2.5 text-left transition-colors ${
+                      selected
+                        ? "border-[var(--shared-accent)] bg-[var(--shared-accent-soft)]"
+                        : "border-[var(--shared-border)] hover:bg-[var(--shared-accent-soft)]"
+                    }`}
+                  >
+                    <div className="mb-1.5 flex items-center gap-1.5">
+                      <span
+                        className="h-4 w-4 rounded-full border border-black/15"
+                        style={{ backgroundColor: preset.background }}
+                        title="Fondo"
+                      />
+                      <span
+                        className="h-4 w-4 rounded-full border border-black/15"
+                        style={{ backgroundColor: preset.surface }}
+                        title="Tarjetas"
+                      />
+                      <span
+                        className="h-4 w-4 rounded-full border border-black/15"
+                        style={{ backgroundColor: preset.accent }}
+                        title="Acento"
+                      />
+                      {selected && <Check size={12} className="ml-auto text-[var(--shared-accent-text)]" />}
+                    </div>
+                    <p className="text-[11px] font-semibold text-[var(--shared-text)] leading-tight">
+                      {preset.name}
+                    </p>
+                    <p className="text-[10px] text-[var(--shared-muted)] leading-tight">
+                      {preset.subtitle}
+                    </p>
+                  </button>
+                )
+              })}
             </div>
           </section>
 

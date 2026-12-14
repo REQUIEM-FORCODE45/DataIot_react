@@ -30,6 +30,31 @@ const defaultExpiry = (): string => {
   return toLocalInput(d)
 }
 
+const copyTextToClipboard = async (text: string): Promise<boolean> => {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      /* fallback abajo */
+    }
+  }
+  try {
+    const textarea = document.createElement("textarea")
+    textarea.value = text
+    textarea.setAttribute("readonly", "")
+    textarea.style.position = "fixed"
+    textarea.style.opacity = "0"
+    document.body.appendChild(textarea)
+    textarea.select()
+    const ok = document.execCommand("copy")
+    document.body.removeChild(textarea)
+    return ok
+  } catch {
+    return false
+  }
+}
+
 export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProps) => {
   const [shares, setShares] = useState<ShareInfo[]>([])
   const [loading, setLoading] = useState(false)
@@ -40,6 +65,7 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState<{ token: string; url: string } | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copiedShareId, setCopiedShareId] = useState<string | null>(null)
 
   const loadShares = useCallback(async () => {
     if (!dashboardId) return
@@ -59,6 +85,7 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
     if (open) {
       setCreated(null)
       setCopied(false)
+      setCopiedShareId(null)
       setError(null)
       setExpiresAt(defaultExpiry())
       setPassword("")
@@ -103,11 +130,22 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
 
   const handleCopy = async () => {
     if (!created) return
-    try {
-      await navigator.clipboard.writeText(created.url)
+    const ok = await copyTextToClipboard(created.url)
+    if (ok) {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
-    } catch {
+    } else {
+      setError("No se pudo copiar al portapapeles")
+    }
+  }
+
+  const handleCopyShare = async (shareId: string, token: string) => {
+    const url = `${window.location.origin}/s/${token}`
+    const ok = await copyTextToClipboard(url)
+    if (ok) {
+      setCopiedShareId(shareId)
+      window.setTimeout(() => setCopiedShareId((prev) => (prev === shareId ? null : prev)), 2000)
+    } else {
       setError("No se pudo copiar al portapapeles")
     }
   }
@@ -188,7 +226,7 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
             {created && (
               <div className="rounded-[12px] border border-[#00554f]/30 bg-[#00554f]/5 p-3 space-y-2">
                 <p className="text-xs font-semibold text-[#00554f]">
-                  El token se muestra una sola vez. Cópialo ahora:
+                  Enlace listo para compartir:
                 </p>
                 <p className="break-all rounded-md bg-white border border-black/10 px-2 py-1.5 text-xs text-[#1e293b]">
                   {created.url}
@@ -230,6 +268,25 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
                         <span className="ml-auto whitespace-nowrap text-[#94a3b8]">
                           {s.expires_at ? `vence ${new Date(s.expires_at).toLocaleDateString()}` : ""}
                         </span>
+                        {active && s.token && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyShare(sid, s.token!)}
+                            title="Copiar enlace compartido"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#00554f] hover:bg-[#00554f]/10"
+                          >
+                            {copiedShareId === sid ? <Check size={12} /> : <Copy size={12} />}
+                            <span>{copiedShareId === sid ? "Copiado" : "Copiar"}</span>
+                          </button>
+                        )}
+                        {active && !s.token && (
+                          <span
+                            title="Enlace creado antes de activar la recuperación de copia"
+                            className="text-[10px] text-[#94a3b8]"
+                          >
+                            solo prefijo
+                          </span>
+                        )}
                         {active && (
                           <button
                             type="button"
