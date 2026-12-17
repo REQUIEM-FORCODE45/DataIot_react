@@ -17,8 +17,8 @@ interface UseSensorSocketProps {
 const createSocket = (): Socket => {
   const socketUrl = import.meta.env.VITE_SOCKET_BASE_URL;
   return socketUrl
-    ? io(socketUrl, { transports: ["websocket"], withCredentials: true })
-    : io({ transports: ["websocket"], withCredentials: true });
+    ? io(socketUrl, { transports: ["websocket", "polling"], withCredentials: true })
+    : io({ transports: ["websocket", "polling"], withCredentials: true });
 };
 
 export const useSensorSocket = ({ sensorIds, onSensorUpdate }: UseSensorSocketProps) => {

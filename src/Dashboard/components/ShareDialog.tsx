@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import axios from "axios"
-import { Link2, Copy, Check, Trash2, ShieldCheck } from "lucide-react"
+import QRCode from "qrcode"
+import { Link2, Copy, Check, Trash2, ShieldCheck, QrCode, Download, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -66,6 +67,7 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
   const [created, setCreated] = useState<{ token: string; url: string } | null>(null)
   const [copied, setCopied] = useState(false)
   const [copiedShareId, setCopiedShareId] = useState<string | null>(null)
+  const [qrTarget, setQrTarget] = useState<{ label: string; url: string; dataUrl: string } | null>(null)
 
   const loadShares = useCallback(async () => {
     if (!dashboardId) return
@@ -86,6 +88,7 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
       setCreated(null)
       setCopied(false)
       setCopiedShareId(null)
+      setQrTarget(null)
       setError(null)
       setExpiresAt(defaultExpiry())
       setPassword("")
@@ -148,6 +151,30 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
     } else {
       setError("No se pudo copiar al portapapeles")
     }
+  }
+
+  const handleShowQr = async (url: string, label: string) => {
+    try {
+      const dataUrl = await QRCode.toDataURL(url, {
+        width: 240,
+        margin: 2,
+        color: { dark: "#0f172a", light: "#ffffff" },
+      })
+      setQrTarget({ label, url, dataUrl })
+    } catch {
+      setError("No se pudo generar el código QR")
+    }
+  }
+
+  const handleDownloadQr = () => {
+    if (!qrTarget) return
+    const safeName = qrTarget.label.toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "dashboard"
+    const link = document.createElement("a")
+    link.href = qrTarget.dataUrl
+    link.download = `qr-${safeName}.png`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
   }
 
   const handleRevoke = async (shareId: string) => {
@@ -231,10 +258,22 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
                 <p className="break-all rounded-md bg-white border border-black/10 px-2 py-1.5 text-xs text-[#1e293b]">
                   {created.url}
                 </p>
-                <Button onClick={handleCopy} variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
-                  {copied ? <Check size={13} /> : <Copy size={13} />}
-                  {copied ? "Copiado" : "Copiar enlace"}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button onClick={handleCopy} variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
+                    {copied ? <Check size={13} /> : <Copy size={13} />}
+                    {copied ? "Copiado" : "Copiar enlace"}
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => void handleShowQr(created.url, linkName.trim() || "enlace")}
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1.5 text-xs"
+                  >
+                    <QrCode size={13} />
+                    Ver QR
+                  </Button>
+                </div>
               </div>
             )}
 
@@ -269,15 +308,28 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
                           {s.expires_at ? `vence ${new Date(s.expires_at).toLocaleDateString()}` : ""}
                         </span>
                         {active && s.token && (
-                          <button
-                            type="button"
-                            onClick={() => handleCopyShare(sid, s.token!)}
-                            title="Copiar enlace compartido"
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#00554f] hover:bg-[#00554f]/10"
-                          >
-                            {copiedShareId === sid ? <Check size={12} /> : <Copy size={12} />}
-                            <span>{copiedShareId === sid ? "Copiado" : "Copiar"}</span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyShare(sid, s.token!)}
+                              title="Copiar enlace compartido"
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#00554f] hover:bg-[#00554f]/10"
+                            >
+                              {copiedShareId === sid ? <Check size={12} /> : <Copy size={12} />}
+                              <span>{copiedShareId === sid ? "Copiado" : "Copiar"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleShowQr(`${window.location.origin}/s/${s.token!}`, s.name || s.prefix)
+                              }
+                              title="Mostrar código QR para abrir en celular"
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#1e293b] hover:bg-slate-100"
+                            >
+                              <QrCode size={12} />
+                              <span>QR</span>
+                            </button>
+                          </>
                         )}
                         {active && !s.token && (
                           <span
@@ -303,6 +355,42 @@ export const ShareDialog = ({ open, onOpenChange, dashboardId }: ShareDialogProp
                 </ul>
               )}
             </div>
+
+            {qrTarget && (
+              <div className="rounded-[12px] border border-black/10 bg-[#f8fafc] p-3 flex flex-col items-center gap-2 text-center">
+                <div className="w-full flex items-center justify-between">
+                  <p className="text-xs font-semibold text-[#1e293b] truncate">
+                    QR para celular — {qrTarget.label}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setQrTarget(null)}
+                    aria-label="Cerrar QR"
+                    className="rounded p-1 text-[#64748b] hover:text-[#1e293b]"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <img
+                  src={qrTarget.dataUrl}
+                  alt={`Código QR para ${qrTarget.label}`}
+                  className="h-44 w-44 rounded-lg border border-black/10 bg-white p-1.5"
+                />
+                <p className="text-[11px] text-[#64748b]">
+                  Escanea con la cámara del celular para abrir el dashboard público.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleDownloadQr}
+                  className="h-7 gap-1.5 text-xs"
+                >
+                  <Download size={13} />
+                  Descargar QR
+                </Button>
+              </div>
+            )}
 
             {error && <p className="text-xs text-red-600">{error}</p>}
           </div>

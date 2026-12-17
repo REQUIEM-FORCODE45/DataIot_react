@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { useParams } from "react-router-dom"
+import { useNavigate, useParams } from "react-router-dom"
 import axios from "axios"
-import { Eye, Lock, LayoutDashboard } from "lucide-react"
+import { Eye, Lock, LayoutDashboard, Smartphone, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -13,6 +13,14 @@ import { SharedAppearanceMenu } from "@/Dashboard/components/SharedAppearanceMen
 import { DashboardThemeProvider } from "@/Dashboard/components/DashboardThemeProvider"
 import { useSharedAppearance } from "@/Dashboard/hooks/useSharedAppearance"
 import { appearanceToCssVars } from "@/types/shared-appearance"
+import {
+  clearLastSharedPath,
+  isIosMobileSafari,
+  isStandaloneMode,
+  readShareJwt,
+  saveLastSharedPath,
+  writeShareJwt,
+} from "@/lib/sharedPwa"
 import {
   ALL_WIDGET_IDS_BY_DOMAIN,
   defaultWidgetIdsForDomain,
@@ -30,8 +38,14 @@ import { apiShared } from "@/api/shared"
 const LIMITS_KEY = (sensorId: string): string => `dataiot:limits:${sensorId}`
 const noop = () => {}
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>
+}
+
 export const SharedDashboardPage = () => {
   const { token } = useParams<{ token: string }>()
+  const navigate = useNavigate()
   const [payload, setPayload] = useState<SharedPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [needsPassword, setNeedsPassword] = useState(false)
@@ -39,7 +53,10 @@ export const SharedDashboardPage = () => {
   const [unlocking, setUnlocking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
-  const [shareToken, setShareToken] = useState<string | null>(null)
+  const [shareToken, setShareToken] = useState<string | null>(() => readShareJwt(token))
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
+  const [showIosHint, setShowIosHint] = useState(() => isIosMobileSafari() && !isStandaloneMode())
+  const standalone = isStandaloneMode()
   const columns = useGridColumns()
 
   const {
@@ -54,6 +71,30 @@ export const SharedDashboardPage = () => {
   } = useSharedAppearance(token, shareToken)
   const themeStyle = useMemo(() => appearanceToCssVars(appearance), [appearance])
 
+  useEffect(() => {
+    const onBeforeInstall = (event: Event) => {
+      event.preventDefault()
+      setInstallPrompt(event as BeforeInstallPromptEvent)
+    }
+    const onInstalled = () => setInstallPrompt(null)
+    window.addEventListener("beforeinstallprompt", onBeforeInstall)
+    window.addEventListener("appinstalled", onInstalled)
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall)
+      window.removeEventListener("appinstalled", onInstalled)
+    }
+  }, [])
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return
+    try {
+      await installPrompt.prompt()
+      await installPrompt.userChoice
+    } finally {
+      setInstallPrompt(null)
+    }
+  }
+
   const applyPayload = useCallback((data: SharedPayload) => {
     try {
       Object.entries(data.limits ?? {}).forEach(([sensorId, limits]) => {
@@ -61,14 +102,16 @@ export const SharedDashboardPage = () => {
       })
     } catch { /* ignore */ }
     if (data.shareToken) {
+      writeShareJwt(token, data.shareToken)
       setShareToken(data.shareToken)
     }
+    saveLastSharedPath(token)
     applyAppearance(data.appearance ?? null)
     setPayload(data)
     setNeedsPassword(false)
     setError(null)
     setReady(true)
-  }, [applyAppearance])
+  }, [applyAppearance, token])
 
   useEffect(() => {
     if (!token) {
@@ -77,9 +120,11 @@ export const SharedDashboardPage = () => {
       return
     }
     let cancelled = false
+    const cachedJwt = readShareJwt(token)
+    setShareToken(cachedJwt)
     setLoading(true)
     apiShared
-      .get(token)
+      .get(token, cachedJwt)
       .then((data) => {
         if (!cancelled) {
           applyPayload(data)
@@ -90,12 +135,18 @@ export const SharedDashboardPage = () => {
         if (cancelled) return
         setLoading(false)
         if (axios.isAxiosError(err) && err.response?.status === 401 && err.response.data?.protected) {
+          writeShareJwt(token, null)
+          setShareToken(null)
+          saveLastSharedPath(token)
           void loadAppearance()
           setNeedsPassword(true)
           setError(null)
         } else if (axios.isAxiosError(err) && err.response?.status === 401) {
+          writeShareJwt(token, null)
+          clearLastSharedPath()
           setError("Este enlace es inválido o fue revocado")
         } else if (axios.isAxiosError(err) && err.response?.status === 410) {
+          clearLastSharedPath()
           setError("El dashboard de este enlace ya no existe")
         } else if (axios.isAxiosError(err) && err.response?.status === 403) {
           setError("El propietario de este enlace no está activo")
@@ -246,9 +297,23 @@ export const SharedDashboardPage = () => {
         style={themeStyle}
         className="min-h-screen flex items-center justify-center bg-[var(--shared-bg)] px-4"
       >
-        <div className="max-w-sm rounded-[12px] border border-[var(--widget-border)] bg-[var(--shared-surface)] p-6 text-center">
+        <div className="max-w-sm rounded-[12px] border border-[var(--widget-border)] bg-[var(--shared-surface)] p-6 text-center space-y-3">
           <h1 className="text-base font-semibold text-[var(--widget-text)]">No disponible</h1>
-          <p className="mt-2 text-xs text-[var(--widget-muted)]">{error ?? "Este enlace no es válido."}</p>
+          <p className="text-xs text-[var(--widget-muted)]">{error ?? "Este enlace no es válido."}</p>
+          {standalone && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                clearLastSharedPath()
+                navigate("/login?admin=1", { replace: true })
+              }}
+              className="text-xs"
+            >
+              Ir al inicio de sesión
+            </Button>
+          )}
         </div>
       </div>
     )
@@ -276,6 +341,16 @@ export const SharedDashboardPage = () => {
               <h1 className="text-xl font-semibold text-[var(--shared-text)]">{payload.name}</h1>
             </div>
             <div className="ml-auto flex items-center gap-2">
+              {installPrompt && (
+                <button
+                  type="button"
+                  onClick={() => void handleInstallPwa()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--shared-accent)] px-3 text-[11px] font-medium text-[var(--shared-on-accent)] shadow-sm transition-colors hover:bg-[var(--shared-accent-strong)]"
+                >
+                  <Smartphone size={13} />
+                  <span>Instalar app</span>
+                </button>
+              )}
               <span className="hidden sm:inline-flex items-center rounded-full bg-[var(--shared-accent-soft)] px-3 py-1 text-[11px] font-medium text-[var(--shared-accent-text)]">
                 En vivo
               </span>
@@ -289,6 +364,23 @@ export const SharedDashboardPage = () => {
               />
             </div>
           </div>
+
+          {showIosHint && (
+            <div className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--widget-border)] bg-[var(--shared-surface)] px-3 py-2 text-xs text-[var(--widget-text)]">
+              <span className="flex items-center gap-2">
+                <Smartphone size={14} className="shrink-0 text-[var(--shared-accent-text)]" />
+                Para abrirlo como app en iPhone: toca <strong>Compartir</strong> → <strong>Agregar a inicio</strong>.
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowIosHint(false)}
+                aria-label="Cerrar sugerencia"
+                className="rounded p-1 text-[var(--widget-muted)] hover:text-[var(--widget-text)]"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
           {sensors.length === 0 ? (
             <div className="rounded-[12px] border border-dashed border-[var(--widget-border)] bg-[var(--shared-surface)] p-8 text-center text-sm text-[var(--widget-muted)]">

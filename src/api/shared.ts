@@ -117,10 +117,13 @@ export const apiShared = {
     limit = 100,
     shareToken?: string | null
   ): Promise<{ success: boolean; sensor: string; count: number; data: unknown[] }> => {
-    const response = await sharedApi.get(
-      `/api/shared/${token}/sensors/${encodeURIComponent(sensorId)}/recent`,
-      { params: { limit }, headers: shareHeaders(shareToken) }
-    );
+    const path = commandBaseUrl
+      ? `/shared/${token}/sensors/${encodeURIComponent(sensorId)}/recent`
+      : `/api/shared/${token}/sensors/${encodeURIComponent(sensorId)}/recent`;
+    const response = await sharedCommandApi.get(path, {
+      params: { limit },
+      headers: shareHeaders(shareToken),
+    });
     return response.data;
   },
 

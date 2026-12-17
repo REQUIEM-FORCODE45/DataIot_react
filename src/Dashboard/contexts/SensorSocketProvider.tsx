@@ -23,8 +23,8 @@ export const SensorSocketProvider = ({
   useEffect(() => {
     const socketUrl = import.meta.env.VITE_SOCKET_BASE_URL
     const socket = socketUrl
-      ? io(socketUrl, { transports: ["websocket"], withCredentials: true })
-      : io({ transports: ["websocket"], withCredentials: true })
+      ? io(socketUrl, { transports: ["websocket", "polling"], withCredentials: true })
+      : io({ transports: ["websocket", "polling"], withCredentials: true })
     socketRef.current = socket
 
     const onConnect = () => {
